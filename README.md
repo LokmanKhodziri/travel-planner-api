@@ -169,6 +169,10 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `POST` | `/api/trips/:id/members` | Owner adds an existing account by email (`role`: `EDITOR` or `VIEWER`) |
 | `PATCH` | `/api/trips/:id/members/:memberId` | Owner changes a member's role |
 | `DELETE` | `/api/trips/:id/members/:memberId` | Owner removes a member, or a member leaves |
+| `GET` | `/api/trips/:id/photos` | Paginated trip photo gallery |
+| `POST` | `/api/trips/:id/photos` | Save an uploaded photo (`url`, optional `key`, `caption`) |
+| `PATCH` | `/api/trips/:id/photos/:photoId` | Edit a photo caption (uploader/owner) |
+| `DELETE` | `/api/trips/:id/photos/:photoId` | Delete a photo (uploader/owner) |
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
