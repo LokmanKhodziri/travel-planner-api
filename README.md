@@ -79,7 +79,8 @@ It has been marked applied against the existing database.
 | `CORS_ORIGINS` | No | Comma-separated extra allowed origins |
 | `VERCEL_PREVIEW_ORIGIN_REGEX` | No | Regex to allow Vercel preview deploys |
 | `TRUST_PROXY` | No | Reverse-proxy hops (or `true`) so `req.ip` is correct behind Render/Vercel/nginx |
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (use Neon's pooled URL in production) |
+| `DATABASE_POOL_MAX` | No | Max Postgres connections per instance; defaults to `5` |
 | `JWT_SECRET` | Yes | Secret for signing JWTs |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Google OAuth | From Google Cloud Console |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | For GitHub OAuth | From GitHub Developer Settings |
