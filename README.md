@@ -82,6 +82,7 @@ It has been marked applied against the existing database.
 | `JOB_WORKER_ENABLED` | No | Runs the in-process background worker; defaults to `true` |
 | `JOB_POLL_INTERVAL_MS` | No | Queue poll interval; defaults to `1500` |
 | `DATABASE_URL` | Yes | PostgreSQL connection string (use Neon's pooled URL in production) |
+| `DATABASE_URL_UNPOOLED` | For migrations | Direct Neon URL; optional because `prisma.config.ts` derives it |
 | `DATABASE_POOL_MAX` | No | Max Postgres connections per instance; defaults to `5` |
 | `JWT_SECRET` | Yes | Secret for signing JWTs |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Google OAuth | From Google Cloud Console |
