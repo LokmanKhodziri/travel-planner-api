@@ -13,10 +13,34 @@ const secureCookies =
   (process.env.COOKIE_SECURE !== "false" && isProduction);
 const cookieDomain = process.env.COOKIE_DOMAIN?.trim() || undefined;
 
+function hostsAreSameSite(frontendUrl: string, apiUrl: string) {
+  try {
+    const frontendHost = new URL(frontendUrl).hostname;
+    const apiHost = new URL(apiUrl).hostname;
+    if (frontendHost === apiHost) return true;
+    if (!cookieDomain) return false;
+    const parent = cookieDomain.replace(/^\./, "");
+    return frontendHost === parent || frontendHost.endsWith(`.${parent}`);
+  } catch {
+    return false;
+  }
+}
+
+// Vercel (*.vercel.app) + Render (*.onrender.com) are cross-site.
+// Lax cookies set by the API would not be stored/sent on those fetches.
+const crossSite =
+  !hostsAreSameSite(
+    process.env.FRONTEND_URL ?? "http://localhost:3000",
+    process.env.API_URL ?? "http://localhost:4000",
+  );
+
+const sameSite = crossSite ? ("none" as const) : ("lax" as const);
+const secure = crossSite ? true : secureCookies;
+
 const baseCookie = {
   httpOnly: true,
-  sameSite: "lax" as const,
-  secure: secureCookies,
+  sameSite,
+  secure,
   path: "/",
   ...(cookieDomain ? { domain: cookieDomain } : {}),
 };
