@@ -7,6 +7,8 @@ import {
 } from "../middleware/auth.js";
 import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
+import { paginate, toPagination } from "../lib/pagination.js";
+import { paginationQuerySchema, parseQuery } from "../lib/validation.js";
 import { findNearbyHalal, findNearbyMosques, getPlacesProvider, type NearbyPlace } from "../services/places.js";
 
 const router = Router();
@@ -104,80 +106,105 @@ router.get("/summary", async (_req, res) => {
   }
 });
 
-router.get("/users", async (_req, res) => {
+router.get("/users", async (req, res) => {
   try {
-    const users = await prisma.user.findMany({
-      orderBy: { createdAt: "desc" },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        image: true,
-        role: true,
-        createdAt: true,
-        _count: {
-          select: { trip: true, sessions: true },
-        },
-      },
-    });
+    const query = parseQuery(paginationQuerySchema, req, res);
+    if (!query) return;
 
-    res.json(users);
+    const { page, limit } = query;
+    const [total, users] = await Promise.all([
+      prisma.user.count(),
+      prisma.user.findMany({
+        orderBy: { createdAt: "desc" },
+        take: limit,
+        skip: (page - 1) * limit,
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          image: true,
+          role: true,
+          createdAt: true,
+          _count: {
+            select: { trip: true, sessions: true },
+          },
+        },
+      }),
+    ]);
+
+    res.json(paginate(users, total, toPagination(page, limit)));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load users" });
   }
 });
 
-router.get("/trips", async (_req, res) => {
+router.get("/trips", async (req, res) => {
   try {
-    const trips = await prisma.trip.findMany({
-      orderBy: { createAt: "desc" },
-      take: 25,
-      select: {
-        id: true,
-        title: true,
-        startDate: true,
-        endDate: true,
-        createAt: true,
-        user: {
-          select: { id: true, email: true, name: true },
-        },
-        _count: {
-          select: { locations: true, activities: true },
-        },
-      },
-    });
+    const query = parseQuery(paginationQuerySchema, req, res);
+    if (!query) return;
 
-    res.json(trips);
+    const { page, limit } = query;
+    const [total, trips] = await Promise.all([
+      prisma.trip.count(),
+      prisma.trip.findMany({
+        orderBy: { createAt: "desc" },
+        take: limit,
+        skip: (page - 1) * limit,
+        select: {
+          id: true,
+          title: true,
+          startDate: true,
+          endDate: true,
+          createAt: true,
+          user: {
+            select: { id: true, email: true, name: true },
+          },
+          _count: {
+            select: { locations: true, activities: true },
+          },
+        },
+      }),
+    ]);
+
+    res.json(paginate(trips, total, toPagination(page, limit)));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load trips" });
   }
 });
 
-router.get("/locations", async (_req, res) => {
+router.get("/locations", async (req, res) => {
   try {
-    const locations = await prisma.location.findMany({
-      orderBy: { createAt: "desc" },
-      take: 50,
-      select: {
-        id: true,
-        locationTitle: true,
-        latitude: true,
-        longitude: true,
-        order: true,
-        createAt: true,
-        trip: {
-          select: {
-            id: true,
-            title: true,
-            user: { select: { email: true, name: true } },
+    const query = parseQuery(paginationQuerySchema, req, res);
+    if (!query) return;
+
+    const { page, limit } = query;
+    const [total, locations] = await Promise.all([
+      prisma.location.count(),
+      prisma.location.findMany({
+        orderBy: { createAt: "desc" },
+        take: limit,
+        skip: (page - 1) * limit,
+        select: {
+          id: true,
+          locationTitle: true,
+          latitude: true,
+          longitude: true,
+          order: true,
+          createAt: true,
+          trip: {
+            select: {
+              id: true,
+              title: true,
+              user: { select: { email: true, name: true } },
+            },
           },
         },
-      },
-    });
+      }),
+    ]);
 
-    res.json(locations);
+    res.json(paginate(locations, total, toPagination(page, limit)));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load locations" });
