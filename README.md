@@ -90,6 +90,10 @@ It has been marked applied against the existing database.
 | `SENTRY_DSN` | No | Sentry DSN for API error monitoring; disabled when empty |
 | `SENTRY_ENVIRONMENT` | No | Sentry environment label |
 | `SENTRY_TRACES_SAMPLE_RATE` | No | Trace sample rate, e.g. `0.1` |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | For uploads | Neon Object Storage branch credentials |
+| `AWS_ENDPOINT_URL_S3` | For uploads | Neon Object Storage branch endpoint |
+| `AWS_REGION` | For uploads | S3 region, e.g. `ap-southeast-1` |
+| `NEON_OBJECT_STORAGE_BUCKET` | For uploads | Bucket name, default `uploads`; use `public_read` access |
 | `RESEND_API_KEY` | For email delivery | Resend API key for verification and password-reset emails. Without it, links are logged to the API console and returned as `dev…Url` in non-production. |
 | `EMAIL_FROM` | No | Sender, e.g. `Musafir-Go <no-reply@yourdomain.com>` |
 | `COOKIE_DOMAIN` | Recommended for subdomains | Shared parent domain for auth cookies, e.g. `.example.com`, so the web app and API can read the same session |
@@ -225,6 +229,7 @@ Categories: `TRANSPORT`, `ACCOMMODATION`, `FOOD`, `ACTIVITIES`, `SHOPPING`, `OTH
 | `GET` | `/api/places/verifications?keys=key1,key2` | Community trust summaries for up to 50 mosques/Halal places |
 | `POST` | `/api/places/verifications` | Upsert a user's `CONFIRMED` or `REPORTED` verdict for a place |
 | `GET` | `/api/place-photo?query=Tokyo%20Tower` | Geocode a place and return a related photo, coordinates and attribution (Geoapify/Wikipedia) |
+| `POST` | `/api/uploads/image` | Multipart image upload to Neon Object Storage; returns a public URL |
 
 ### Exchange rates (`/api/exchange-rate`) — auth required
 

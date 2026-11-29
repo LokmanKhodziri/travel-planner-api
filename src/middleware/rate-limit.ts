@@ -59,6 +59,7 @@ export const TRIP_COVER_MAX_PER_MINUTE = 60;
 export const SHARED_TRIP_MAX_PER_MINUTE = 120;
 export const SHARED_SUGGESTION_MAX_PER_10_MINUTES = 5;
 export const PLACE_VERIFICATION_MAX_PER_MINUTE = 30;
+export const UPLOAD_MAX_PER_MINUTE = 20;
 export const AUTH_ATTEMPT_MAX_PER_MINUTE = 10;
 export const AUTH_REFRESH_MAX_PER_MINUTE = 120;
 
@@ -123,4 +124,11 @@ export const placeVerificationLimit = rateLimit({
   name: "place-verification",
   windowMs: 60_000,
   max: PLACE_VERIFICATION_MAX_PER_MINUTE,
+});
+
+/** Image uploads to Neon Object Storage. */
+export const uploadLimit = rateLimit({
+  name: "upload",
+  windowMs: 60_000,
+  max: UPLOAD_MAX_PER_MINUTE,
 });
