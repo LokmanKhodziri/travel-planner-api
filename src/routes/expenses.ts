@@ -60,6 +60,20 @@ router.post("/", async (req: AuthRequest, res) => {
       return;
     }
 
+    if (body.clientId) {
+      const existing = await prisma.tripExpense.findUnique({
+        where: { clientId: body.clientId },
+      });
+      if (existing) {
+        if (existing.tripId !== tripId) {
+          res.status(409).json({ error: "Client id already used" });
+          return;
+        }
+        res.json(serializeExpense(existing));
+        return;
+      }
+    }
+
     if (activityId) {
       const activity = await prisma.itineraryActivity.findFirst({
         where: { id: activityId, tripId },
@@ -82,6 +96,7 @@ router.post("/", async (req: AuthRequest, res) => {
         activityId: activityId || null,
         paidBy: paidBy ?? null,
         splitBetween: splitBetween ?? [],
+        clientId: body.clientId ?? null,
       },
     });
     res.status(201).json(serializeExpense(expense));

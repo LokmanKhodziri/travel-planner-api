@@ -71,6 +71,20 @@ router.post("/", async (req: AuthRequest, res) => {
       return;
     }
 
+    if (body.clientId) {
+      const existing = await prisma.itineraryActivity.findUnique({
+        where: { clientId: body.clientId },
+      });
+      if (existing) {
+        if (existing.tripId !== tripId) {
+          res.status(409).json({ error: "Client id already used" });
+          return;
+        }
+        res.json({ ...existing, syncedLocation: null });
+        return;
+      }
+    }
+
     let resolvedLatitude = latitude;
     let resolvedLongitude = longitude;
     const trimmedAddress = address?.trim() ?? "";
@@ -100,6 +114,7 @@ router.post("/", async (req: AuthRequest, res) => {
         endTime: end,
         order: count,
         tripId,
+        clientId: body.clientId ?? null,
       },
     });
 
