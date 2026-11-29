@@ -1,7 +1,20 @@
 import { Router } from "express";
-import { requireAuth, type AuthRequest } from "../middleware/auth.js";
+import {
+  getRefreshTokenFromRequest,
+  requireAuth,
+  type AuthRequest,
+} from "../middleware/auth.js";
+import { clearAuthCookies } from "../lib/auth-cookies.js";
 import { prisma } from "../lib/prisma.js";
+import { serializeBudget, serializeExpense } from "../lib/serializers.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
+import { hashRefreshToken } from "../services/tokens.js";
+import {
+  changePasswordSchema,
+  deleteAccountSchema,
+  parseBody,
+  updateProfileSchema,
+} from "../lib/validation.js";
 
 const router = Router();
 
@@ -12,8 +25,12 @@ const userSelect = {
   image: true,
   homeCity: true,
   timezone: true,
+  prayerMethod: true,
+  asrSchool: true,
+  highLatitudeRule: true,
   role: true,
   createdAt: true,
+  emailVerified: true,
   passwordHash: true,
 } as const;
 
@@ -26,11 +43,6 @@ function isValidTimezone(value: string) {
   }
 }
 
-function validatePassword(password: unknown): string | null {
-  if (typeof password !== "string") return null;
-  return password.length >= 8 ? password : null;
-}
-
 function serializeUser(
   user: {
     id: string;
@@ -39,8 +51,12 @@ function serializeUser(
     image: string | null;
     homeCity: string | null;
     timezone: string | null;
+    prayerMethod: number;
+    asrSchool: number;
+    highLatitudeRule: number | null;
     role: "USER" | "ADMIN";
     createdAt: Date;
+    emailVerified: Date | null;
     passwordHash: string | null;
   },
 ) {
@@ -51,8 +67,12 @@ function serializeUser(
     image: user.image,
     homeCity: user.homeCity,
     timezone: user.timezone,
+    prayerMethod: user.prayerMethod,
+    asrSchool: user.asrSchool,
+    highLatitudeRule: user.highLatitudeRule,
     role: user.role,
     createAt: user.createdAt.toISOString(),
+    emailVerified: user.emailVerified?.toISOString() ?? null,
     hasPassword: Boolean(user.passwordHash),
   };
 }
@@ -102,60 +122,124 @@ router.get("/", requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+// GET /api/auth/me/export – machine-readable copy of the account and trips.
+router.get("/export", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const [account, trips, placeVerifications] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: req.user!.id },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          image: true,
+          homeCity: true,
+          timezone: true,
+          prayerMethod: true,
+          asrSchool: true,
+          highLatitudeRule: true,
+          role: true,
+          createdAt: true,
+          emailVerified: true,
+        },
+      }),
+      prisma.trip.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { startDate: "asc" },
+        include: {
+          locations: { orderBy: { order: "asc" } },
+          activities: { orderBy: { startTime: "asc" } },
+          expenses: { orderBy: { expenseDate: "asc" } },
+          budget: true,
+          suggestions: { orderBy: { createAt: "asc" } },
+        },
+      }),
+      prisma.placeVerification.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+
+    if (!account) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    const payload = {
+      app: "Musafir-Go",
+      exportVersion: 1,
+      exportedAt: new Date().toISOString(),
+      account,
+      trips: trips.map((trip) => ({
+        ...trip,
+        expenses: trip.expenses.map(serializeExpense),
+        budget: serializeBudget(trip.budget),
+      })),
+      placeVerifications,
+    };
+
+    const filename = `musafir-go-export-${new Date()
+      .toISOString()
+      .slice(0, 10)}.json`;
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("Cache-Control", "no-store");
+    res.send(JSON.stringify(payload, null, 2));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to export account data" });
+  }
+});
+
 router.patch("/", requireAuth, async (req: AuthRequest, res) => {
   try {
+    const body = parseBody(updateProfileSchema, req, res);
+    if (!body) return;
+
     const data: {
       name?: string;
       homeCity?: string | null;
       timezone?: string | null;
+      prayerMethod?: number;
+      asrSchool?: number;
+      highLatitudeRule?: number | null;
       image?: string | null;
     } = {};
 
-    if (req.body?.name !== undefined) {
-      if (typeof req.body.name !== "string" || !req.body.name.trim()) {
-        res.status(400).json({ error: "Name is required" });
-        return;
-      }
-      data.name = req.body.name.trim();
+    if (body.name !== undefined) data.name = body.name;
+
+    if (body.homeCity !== undefined) {
+      data.homeCity = body.homeCity?.trim() || null;
     }
 
-    if (req.body?.homeCity !== undefined) {
-      if (req.body.homeCity === null || req.body.homeCity === "") {
-        data.homeCity = null;
-      } else if (typeof req.body.homeCity === "string") {
-        data.homeCity = req.body.homeCity.trim();
-      } else {
-        res.status(400).json({ error: "Invalid home city" });
-        return;
-      }
-    }
-
-    if (req.body?.timezone !== undefined) {
-      if (req.body.timezone === null || req.body.timezone === "") {
-        data.timezone = null;
-      } else if (
-        typeof req.body.timezone === "string" &&
-        isValidTimezone(req.body.timezone.trim())
-      ) {
-        data.timezone = req.body.timezone.trim();
-      } else {
+    if (body.timezone !== undefined) {
+      const timezone = body.timezone?.trim() || null;
+      if (timezone && !isValidTimezone(timezone)) {
         res.status(400).json({ error: "Invalid timezone" });
         return;
       }
+      data.timezone = timezone;
     }
 
-    if (req.body?.image !== undefined) {
-      if (req.body.image === null || req.body.image === "") {
-        data.image = null;
-      } else if (
-        typeof req.body.image === "string" &&
-        /^https?:\/\//.test(req.body.image.trim())
-      ) {
-        data.image = req.body.image.trim();
-      } else {
+    if (body.prayerMethod !== undefined) {
+      data.prayerMethod = body.prayerMethod;
+    }
+
+    if (body.asrSchool !== undefined) {
+      data.asrSchool = body.asrSchool;
+    }
+
+    if (body.highLatitudeRule !== undefined) {
+      data.highLatitudeRule = body.highLatitudeRule;
+    }
+
+    if (body.image !== undefined) {
+      const image = body.image?.trim() || null;
+      if (image && !/^https?:\/\//.test(image)) {
         res.status(400).json({ error: "Invalid profile image URL" });
         return;
       }
+      data.image = image;
     }
 
     if (Object.keys(data).length === 0) {
@@ -183,15 +267,10 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
 router.post("/password", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const currentPassword = validatePassword(req.body?.currentPassword);
-    const newPassword = validatePassword(req.body?.newPassword);
+    const body = parseBody(changePasswordSchema, req, res);
+    if (!body) return;
 
-    if (!currentPassword || !newPassword) {
-      res.status(400).json({
-        error: "Current and new password are required (minimum 8 characters).",
-      });
-      return;
-    }
+    const { currentPassword, newPassword, refreshToken } = body;
 
     if (currentPassword === newPassword) {
       res.status(400).json({
@@ -224,13 +303,71 @@ router.post("/password", requireAuth, async (req: AuthRequest, res) => {
 
     await prisma.user.update({
       where: { id: req.user!.id },
-      data: { passwordHash: await hashPassword(newPassword) },
+      data: {
+        passwordHash: await hashPassword(newPassword),
+        tokenVersion: { increment: 1 },
+      },
     });
 
-    res.json({ success: true });
+    // Revoke refresh sessions on other devices. The current device's refresh
+    // token is kept so the user is not immediately signed out everywhere.
+    const currentRefreshToken =
+      refreshToken ?? getRefreshTokenFromRequest(req);
+    await prisma.session.deleteMany({
+      where: {
+        userId: req.user!.id,
+        ...(currentRefreshToken
+          ? { refreshTokenHash: { not: hashRefreshToken(currentRefreshToken) } }
+          : {}),
+      },
+    });
+
+    res.json({ success: true, sessionsRevoked: true });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to change password" });
+  }
+});
+
+// Permanently delete the signed-in account and all related trip data.
+router.delete("/", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(deleteAccountSchema, req, res);
+    if (!body) return;
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, email: true, passwordHash: true },
+    });
+    if (!user) {
+      res.status(404).json({ error: "User not found" });
+      return;
+    }
+
+    if (user.passwordHash) {
+      if (!body.password) {
+        res.status(400).json({
+          error: "Enter your password to delete your account.",
+        });
+        return;
+      }
+      const validPassword = await verifyPassword(
+        body.password,
+        user.passwordHash,
+      );
+      if (!validPassword) {
+        res.status(401).json({ error: "Password is incorrect." });
+        return;
+      }
+    }
+
+    // Sessions, accounts, trips, suggestions, expenses and tokens cascade.
+    await prisma.user.delete({ where: { id: user.id } });
+    clearAuthCookies(res);
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to delete account" });
   }
 });
 

@@ -7,7 +7,7 @@ import {
 } from "../middleware/auth.js";
 import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
-import { findNearbyHalal, findNearbyMosques, type NearbyPlace } from "../services/places.js";
+import { findNearbyHalal, findNearbyMosques, getPlacesProvider, type NearbyPlace } from "../services/places.js";
 
 const router = Router();
 
@@ -188,7 +188,7 @@ router.get("/prayer-facilities", placesLookupLimit, async (_req, res) => {
   try {
     const rows = await buildNearbyAdminRows(findNearbyMosques);
     res.json({
-      source: "Google Places (cached)",
+      source: `${getPlacesProvider() === "geoapify" ? "Geoapify" : "Google Places"} (cached)`,
       note: "Prayer facilities are discovered around the 5 most recent saved trip locations and are not stored in the database.",
       rows,
     });
@@ -202,7 +202,7 @@ router.get("/halal-restaurants", placesLookupLimit, async (_req, res) => {
   try {
     const rows = await buildNearbyAdminRows(findNearbyHalal);
     res.json({
-      source: "Google Places (cached)",
+      source: `${getPlacesProvider() === "geoapify" ? "Geoapify" : "Google Places"} (cached)`,
       note: "Halal restaurants are discovered around the 5 most recent saved trip locations and are not stored in the database.",
       rows,
     });
@@ -221,7 +221,7 @@ router.get("/settings", async (_req, res) => {
       placesLookupPerMinute: PLACES_LOOKUP_MAX_PER_MINUTE,
       placesSearchPerMinute: PLACES_SEARCH_MAX_PER_MINUTE,
     },
-    adminEmails: (process.env.ADMIN_EMAILS ?? "admin123@travel.com")
+    adminEmails: (process.env.ADMIN_EMAILS ?? "")
       .split(",")
       .map((email) => email.trim())
       .filter(Boolean),
@@ -234,6 +234,8 @@ router.get("/settings", async (_req, res) => {
     integrations: {
       googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),
       googlePlacesConfigured: Boolean(process.env.GOOGLE_PLACES_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY),
+      geoapifyConfigured: Boolean(process.env.GEOAPIFY_API_KEY),
+      placesProvider: getPlacesProvider(),
       aladhanBase: process.env.ALADHAN_API_BASE ?? "https://api.aladhan.com/v1",
     },
   });

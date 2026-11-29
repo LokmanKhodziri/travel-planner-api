@@ -2,6 +2,7 @@ import passport from "passport";
 import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { Strategy as GitHubStrategy } from "passport-github2";
 import { prisma } from "../lib/prisma.js";
+import { normalizeEmail, roleForEmail } from "../lib/roles.js";
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID ?? "";
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET ?? "";
@@ -31,8 +32,9 @@ if (googleOAuthEnabled) {
         done: (err: Error | null, user?: { id: string }) => void
       ) => {
         try {
-          const email = profile.emails?.[0]?.value;
-          if (!email) return done(new Error("No email from Google"));
+          const profileEmail = profile.emails?.[0]?.value;
+          if (!profileEmail) return done(new Error("No email from Google"));
+          const email = normalizeEmail(profileEmail);
           let user = await prisma.user.findUnique({ where: { email } });
           if (!user) {
             user = await prisma.user.create({
@@ -40,7 +42,20 @@ if (googleOAuthEnabled) {
                 email,
                 name: profile.displayName ?? null,
                 image: profile.photos?.[0]?.value ?? null,
+                role: roleForEmail(email),
+                emailVerified: new Date(),
               },
+            });
+          } else if (user.role !== "ADMIN" && roleForEmail(email) === "ADMIN") {
+            user = await prisma.user.update({
+              where: { id: user.id },
+              data: { role: "ADMIN" },
+            });
+          }
+          if (!user.emailVerified) {
+            user = await prisma.user.update({
+              where: { id: user.id },
+              data: { emailVerified: new Date() },
             });
           }
           return done(null, { id: user.id });
@@ -74,7 +89,10 @@ if (githubOAuthEnabled) {
         done: (err: Error | null, user?: { id: string }) => void
       ) => {
         try {
-          const email = profile.emails?.[0]?.value ?? `${profile.id}@github.user`;
+          const profileEmail = profile.emails?.[0]?.value;
+          const email = profileEmail
+            ? normalizeEmail(profileEmail)
+            : `${profile.id}@github.user`;
           let user = await prisma.user.findUnique({ where: { email } });
           if (!user) {
             user = await prisma.user.create({
@@ -82,7 +100,20 @@ if (githubOAuthEnabled) {
                 email,
                 name: profile.displayName ?? null,
                 image: profile.photos?.[0]?.value ?? null,
+                role: roleForEmail(email),
+                emailVerified: new Date(),
               },
+            });
+          } else if (user.role !== "ADMIN" && roleForEmail(email) === "ADMIN") {
+            user = await prisma.user.update({
+              where: { id: user.id },
+              data: { role: "ADMIN" },
+            });
+          }
+          if (!user.emailVerified) {
+            user = await prisma.user.update({
+              where: { id: user.id },
+              data: { emailVerified: new Date() },
             });
           }
           return done(null, { id: user.id });

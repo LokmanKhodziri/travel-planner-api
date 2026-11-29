@@ -12,6 +12,7 @@ export const CACHE_TTL_MS = {
   travel: 3 * 60 * 60 * 1000,
   autocomplete: 15 * 60 * 1000,
   geocode: 24 * 60 * 60 * 1000,
+  fx: 7 * 24 * 60 * 60 * 1000,
 } as const;
 
 export function roundCoord(value: number, digits = 3): string {
@@ -80,16 +81,17 @@ export async function cached<T>(
   return promise;
 }
 
-export const EXTERNAL_FETCH_TIMEOUT_MS = 8_000;
+export const EXTERNAL_FETCH_TIMEOUT_MS = 12_000;
 
 export async function fetchWithTimeout(
   url: string,
   timeoutMs = EXTERNAL_FETCH_TIMEOUT_MS,
+  init: RequestInit = {},
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { signal: controller.signal });
+    return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
     if ((error as Error).name === "AbortError") {
       throw new Error(`External API timed out after ${timeoutMs}ms`);

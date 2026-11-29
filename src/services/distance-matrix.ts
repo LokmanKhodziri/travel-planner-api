@@ -5,6 +5,7 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import { getGeoapifyTravelEstimate } from "./geoapify.js";
 
 function getGoogleMapsApiKey() {
   return process.env.GOOGLE_MAPS_API_KEY ?? process.env.GOOGLE_PLACES_API_KEY;
@@ -64,6 +65,21 @@ export async function getTravelEstimate(
   destination: { latitude: number; longitude: number },
   mode: TravelMode,
 ): Promise<Omit<TravelEstimate, "autoWalk">> {
+  if (process.env.GEOAPIFY_API_KEY) {
+    const geoapifyMode =
+      mode === "walking" ? "walk" : mode === "transit" ? "transit" : "drive";
+    const estimate = await getGeoapifyTravelEstimate(
+      origin,
+      destination,
+      geoapifyMode,
+    );
+    return {
+      ...estimate,
+      mode,
+      modeLabel: TRAVEL_MODE_LABELS[mode],
+    };
+  }
+
   const key = getGoogleMapsApiKey();
   if (!key) throw new Error("Google Maps API key is not configured");
 

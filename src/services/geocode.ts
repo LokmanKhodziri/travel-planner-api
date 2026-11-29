@@ -4,6 +4,10 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import {
+  geocodeAddressGeoapify,
+  reverseGeocodeGeoapify,
+} from "./geoapify.js";
 
 const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
 
@@ -22,6 +26,10 @@ export async function getCountyFromCoordinates(
   latitude: number,
   longitude: number
 ): Promise<GeocodeResult> {
+  if (process.env.GEOAPIFY_API_KEY) {
+    return reverseGeocodeGeoapify(latitude, longitude);
+  }
+
   if (!GOOGLE_MAPS_API_KEY) {
     return { county: "", formattedAddress: "" };
   }
@@ -50,6 +58,10 @@ export async function geocodeAddress(address: string): Promise<{
   latitude: number;
   longitude: number;
 }> {
+  if (process.env.GEOAPIFY_API_KEY) {
+    return geocodeAddressGeoapify(address);
+  }
+
   if (!GOOGLE_MAPS_API_KEY) {
     throw new Error("Geocoding service is not configured");
   }

@@ -3,18 +3,19 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { placesLookupLimit } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
-import { getSmartTravelEstimate, parseTravelMode } from "../services/distance-matrix.js";
+import { getSmartTravelEstimate } from "../services/distance-matrix.js";
 import { ensureTripLocation } from "../lib/trip-utils.js";
+import {
+  createActivitySchema,
+  parseBody,
+  parseQuery,
+  travelTimesQuerySchema,
+  updateActivitySchema,
+} from "../lib/validation.js";
 
 const router = Router({ mergeParams: true });
 
 router.use(requireAuth);
-
-function parseOptionalCoordinate(value: unknown) {
-  if (value == null || value === "") return null;
-  const coordinate = Number(value);
-  return Number.isFinite(coordinate) ? coordinate : null;
-}
 
 function activityDateKey(activity: { startTime: Date }) {
   return activity.startTime.toISOString().slice(0, 10);
@@ -39,27 +40,18 @@ router.get("/", async (req: AuthRequest, res) => {
 router.post("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const { title, description, startTime, endTime, address } = req.body;
-    const latitude = parseOptionalCoordinate(req.body.latitude);
-    const longitude = parseOptionalCoordinate(req.body.longitude);
+    const body = parseBody(createActivitySchema, req, res);
+    if (!body) return;
 
-    if (!title || !startTime || !endTime) {
-      res
-        .status(400)
-        .json({ error: "title, startTime and endTime are required" });
-      return;
-    }
-
-    const start = new Date(startTime);
-    const end = new Date(endTime);
-    if (
-      Number.isNaN(start.getTime()) ||
-      Number.isNaN(end.getTime()) ||
-      end <= start
-    ) {
-      res.status(400).json({ error: "Invalid activity time range" });
-      return;
-    }
+    const {
+      title,
+      description,
+      address,
+      latitude,
+      longitude,
+      startTime: start,
+      endTime: end,
+    } = body;
 
     const trip = await prisma.trip.findFirst({
       where: { id: tripId, userId: req.user!.id },
@@ -71,8 +63,7 @@ router.post("/", async (req: AuthRequest, res) => {
 
     let resolvedLatitude = latitude;
     let resolvedLongitude = longitude;
-    const trimmedAddress =
-      typeof address === "string" ? address.trim() : "";
+    const trimmedAddress = address?.trim() ?? "";
 
     if (
       trimmedAddress &&
@@ -120,10 +111,12 @@ router.post("/", async (req: AuthRequest, res) => {
 router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const date = typeof req.query.date === "string" ? req.query.date : null;
-    const preferredMode = parseTravelMode(req.query.mode);
-    const orderParam =
-      typeof req.query.order === "string" ? req.query.order.trim() : "";
+    const query = parseQuery(travelTimesQuerySchema, req, res);
+    if (!query) return;
+
+    const date = query.date ?? null;
+    const preferredMode = query.mode ?? "driving";
+    const orderParam = query.order ?? "";
 
     const activities = await prisma.itineraryActivity.findMany({
       where: { tripId, trip: { userId: req.user!.id } },
@@ -203,7 +196,8 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
     const { activityId } = req.params;
-    const { title, description, startTime, endTime, address } = req.body;
+    const body = parseBody(updateActivitySchema, req, res);
+    if (!body) return;
 
     const existing = await prisma.itineraryActivity.findFirst({
       where: { id: activityId, tripId, trip: { userId: req.user!.id } },
@@ -213,8 +207,8 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
       return;
     }
 
-    const start = startTime ? new Date(startTime) : existing.startTime;
-    const end = endTime ? new Date(endTime) : existing.endTime;
+    const start = body.startTime ?? existing.startTime;
+    const end = body.endTime ?? existing.endTime;
     if (end <= start) {
       res.status(400).json({ error: "Invalid activity time range" });
       return;
@@ -223,22 +217,33 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
     const activity = await prisma.itineraryActivity.update({
       where: { id: activityId },
       data: {
-        title: title ?? existing.title,
-        description: description ?? existing.description,
-        address: address ?? existing.address,
+        title: body.title ?? existing.title,
+        description:
+          body.description !== undefined ? body.description : existing.description,
+        address: body.address !== undefined ? body.address : existing.address,
         latitude:
-          req.body.latitude === undefined
-            ? existing.latitude
-            : parseOptionalCoordinate(req.body.latitude),
+          body.latitude !== undefined ? body.latitude : existing.latitude,
         longitude:
-          req.body.longitude === undefined
-            ? existing.longitude
-            : parseOptionalCoordinate(req.body.longitude),
+          body.longitude !== undefined ? body.longitude : existing.longitude,
         startTime: start,
         endTime: end,
       },
     });
-    res.json(activity);
+
+    const addressSource =
+      body.address !== undefined ? body.address : existing.address;
+    const address = addressSource?.trim() ?? "";
+    const syncedLocation =
+      address || (activity.latitude != null && activity.longitude != null)
+        ? await ensureTripLocation(tripId, {
+            locationTitle: activity.title,
+            address: address || null,
+            latitude: activity.latitude,
+            longitude: activity.longitude,
+          })
+        : null;
+
+    res.json({ ...activity, syncedLocation });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update activity" });

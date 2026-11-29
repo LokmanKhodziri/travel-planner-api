@@ -1,8 +1,17 @@
 import { Router } from "express";
+import { randomBytes } from "node:crypto";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
+import {
+  addLocationSchema,
+  createTripSchema,
+  parseBody,
+  travelersSchema,
+  updateGuestSuggestionSchema,
+  updateTripSchema,
+} from "../lib/validation.js";
 
 const router = Router();
 
@@ -19,6 +28,224 @@ router.get("/", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to fetch trips" });
+  }
+});
+
+// GET /api/trips/:id/share – current share status (owner/admin)
+router.get("/:id/share", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+      select: { shareToken: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    res.json({ enabled: Boolean(trip.shareToken), token: trip.shareToken });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load share status" });
+  }
+});
+
+// POST /api/trips/:id/share – enable sharing and return the link token
+router.post("/:id/share", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+      select: { id: true, shareToken: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const token = trip.shareToken ?? randomBytes(24).toString("base64url");
+    if (!trip.shareToken) {
+      await prisma.trip.update({
+        where: { id: trip.id },
+        data: { shareToken: token },
+      });
+    }
+
+    res.json({ enabled: true, token });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to enable sharing" });
+  }
+});
+
+// DELETE /api/trips/:id/share – revoke the link
+router.delete("/:id/share", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    await prisma.trip.update({
+      where: { id: trip.id },
+      data: { shareToken: null },
+    });
+    res.json({ enabled: false, token: null });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to revoke sharing" });
+  }
+});
+
+// GET /api/trips/:id/suggestions – owner/admin suggestion inbox
+router.get("/:id/suggestions", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const suggestions = await prisma.guestSuggestion.findMany({
+      where: { tripId: trip.id },
+      orderBy: [{ status: "asc" }, { createAt: "desc" }],
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json(suggestions);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load suggestions" });
+  }
+});
+
+// PATCH /api/trips/:id/suggestions/:suggestionId – resolve or reopen
+router.patch(
+  "/:id/suggestions/:suggestionId",
+  async (req: AuthRequest, res) => {
+    try {
+      const body = parseBody(updateGuestSuggestionSchema, req, res);
+      if (!body) return;
+
+      const trip = await prisma.trip.findFirst({
+        where: {
+          id: req.params.id as string,
+          ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        },
+        select: { id: true },
+      });
+      if (!trip) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      const existing = await prisma.guestSuggestion.findFirst({
+        where: {
+          id: req.params.suggestionId as string,
+          tripId: trip.id,
+        },
+        select: { id: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: "Suggestion not found" });
+        return;
+      }
+
+      const updated = await prisma.guestSuggestion.update({
+        where: { id: existing.id },
+        data: {
+          status: body.status,
+          resolvedAt: body.status === "RESOLVED" ? new Date() : null,
+        },
+      });
+      res.json(updated);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to update suggestion" });
+    }
+  },
+);
+
+// DELETE /api/trips/:id/suggestions/:suggestionId – remove a suggestion
+router.delete(
+  "/:id/suggestions/:suggestionId",
+  async (req: AuthRequest, res) => {
+    try {
+      const trip = await prisma.trip.findFirst({
+        where: {
+          id: req.params.id as string,
+          ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        },
+        select: { id: true },
+      });
+      if (!trip) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      const result = await prisma.guestSuggestion.deleteMany({
+        where: {
+          id: req.params.suggestionId as string,
+          tripId: trip.id,
+        },
+      });
+      if (result.count === 0) {
+        res.status(404).json({ error: "Suggestion not found" });
+        return;
+      }
+
+      res.json({ success: true });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to delete suggestion" });
+    }
+  },
+);
+
+// PUT /api/trips/:id/travelers – update the people sharing trip costs
+router.put("/:id/travelers", async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(travelersSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const updated = await prisma.trip.update({
+      where: { id: trip.id },
+      data: { travelers: body.travelers },
+      select: { travelers: true },
+    });
+    res.json(updated);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update travelers" });
   }
 });
 
@@ -49,18 +276,18 @@ router.get("/:id", async (req: AuthRequest, res) => {
 // POST /api/trips – create trip
 router.post("/", async (req: AuthRequest, res) => {
   try {
-    const { title, description, imageUrl, startDate, endDate } = req.body;
-    if (!title || !description || !startDate || !endDate) {
-      res.status(400).json({ error: "title, description, startDate, endDate required" });
-      return;
-    }
+    const body = parseBody(createTripSchema, req, res);
+    if (!body) return;
+
     const trip = await prisma.trip.create({
       data: {
-        title,
-        description,
-        imageUrl: imageUrl ?? null,
-        startDate: new Date(startDate),
-        endDate: new Date(endDate),
+        title: body.title,
+        description: body.description,
+        imageUrl: body.imageUrl ?? null,
+        imageCredit: body.imageCredit ?? null,
+        imageCreditUrl: body.imageCreditUrl ?? null,
+        startDate: body.startDate,
+        endDate: body.endDate,
         userId: req.user!.id,
       },
     });
@@ -68,6 +295,57 @@ router.post("/", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to create trip" });
+  }
+});
+
+// PATCH /api/trips/:id – update trip details/cover
+router.patch("/:id", async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.id as string;
+    const body = parseBody(updateTripSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: tripId,
+        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+      },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const startDate = body.startDate ?? trip.startDate;
+    const endDate = body.endDate ?? trip.endDate;
+    if (endDate < startDate) {
+      res.status(400).json({ error: "End date cannot be before the start date" });
+      return;
+    }
+
+    const updated = await prisma.trip.update({
+      where: { id: tripId },
+      data: {
+        ...(body.title !== undefined ? { title: body.title } : {}),
+        ...(body.description !== undefined
+          ? { description: body.description }
+          : {}),
+        ...(body.imageUrl !== undefined ? { imageUrl: body.imageUrl } : {}),
+        ...(body.imageCredit !== undefined
+          ? { imageCredit: body.imageCredit }
+          : {}),
+        ...(body.imageCreditUrl !== undefined
+          ? { imageCreditUrl: body.imageCreditUrl }
+          : {}),
+        startDate,
+        endDate,
+      },
+    });
+
+    res.json(updated);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update trip" });
   }
 });
 
@@ -87,12 +365,8 @@ router.delete("/:id", async (req: AuthRequest, res) => {
       return;
     }
 
-    // Location has no onDelete cascade — remove it before deleting the trip.
-    // Activities, expenses, and budget cascade from Trip.
-    await prisma.$transaction([
-      prisma.location.deleteMany({ where: { tripId } }),
-      prisma.trip.delete({ where: { id: tripId } }),
-    ]);
+    // Locations, activities, expenses, and budget cascade from Trip.
+    await prisma.trip.delete({ where: { id: tripId } });
 
     res.json({ success: true });
   } catch (e) {
@@ -128,17 +402,11 @@ router.post(
 router.post("/:tripId/locations", async (req: AuthRequest, res) => {
   try {
     const { tripId } = req.params;
-    const { address, locationTitle, latitude, longitude } = req.body;
-    const hasCoords =
-      typeof latitude === "number" &&
-      typeof longitude === "number" &&
-      !Number.isNaN(latitude) &&
-      !Number.isNaN(longitude);
+    const body = parseBody(addLocationSchema, req, res);
+    if (!body) return;
 
-    if (!address && !hasCoords) {
-      res.status(400).json({ error: "address or latitude/longitude required" });
-      return;
-    }
+    const { address, locationTitle, latitude, longitude } = body;
+    const hasCoords = latitude != null && longitude != null;
 
     const trip = await prisma.trip.findFirst({
       where: { id: tripId, userId: req.user!.id },
@@ -152,11 +420,13 @@ router.post("/:tripId/locations", async (req: AuthRequest, res) => {
     let resolvedLat = latitude;
     let resolvedLng = longitude;
     const resolvedTitle =
-      (typeof locationTitle === "string" && locationTitle.trim()) ||
-      (typeof address === "string" && address.trim()) ||
-      "Location";
+      locationTitle?.trim() || address?.trim() || "Location";
 
     if (!hasCoords) {
+      if (!address?.trim()) {
+        res.status(400).json({ error: "address or latitude/longitude required" });
+        return;
+      }
       const geocoded = await geocodeAddress(address);
       resolvedLat = geocoded.latitude;
       resolvedLng = geocoded.longitude;
@@ -166,7 +436,7 @@ router.post("/:tripId/locations", async (req: AuthRequest, res) => {
       tripId,
       {
         locationTitle: resolvedTitle,
-        address,
+        address: address ?? null,
         latitude: resolvedLat,
         longitude: resolvedLng,
       },

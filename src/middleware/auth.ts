@@ -34,29 +34,30 @@ export interface AuthRequest extends Request {
 interface AccessTokenPayload {
   sub: string;
   typ: "access";
+  ver?: number;
 }
 
 function resolveJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (secret) return secret;
-  if (process.env.NODE_ENV === "production") {
-    throw new Error("JWT_SECRET is not set");
-  }
-  console.warn("JWT_SECRET is not set; using an insecure development default");
-  return "change-me-in-production";
+  throw new Error("JWT_SECRET is not set. Add it to the API .env file.");
 }
 
-export function signToken(userId: string): string {
-  return jwtSign({ sub: userId, typ: "access" } satisfies AccessTokenPayload, JWT_SECRET, {
-    expiresIn: `${ACCESS_TOKEN_MINUTES}m`,
-  });
+export function signToken(userId: string, tokenVersion = 0): string {
+  return jwtSign(
+    { sub: userId, typ: "access", ver: tokenVersion } satisfies AccessTokenPayload,
+    JWT_SECRET,
+    {
+      expiresIn: `${ACCESS_TOKEN_MINUTES}m`,
+    },
+  );
 }
 
-export function verifyToken(token: string): { sub: string } | null {
+export function verifyToken(token: string): { sub: string; ver: number } | null {
   try {
     const payload = jwtVerify(token, JWT_SECRET) as AccessTokenPayload;
     if (payload?.typ !== "access" || typeof payload.sub !== "string") return null;
-    return { sub: payload.sub };
+    return { sub: payload.sub, ver: payload.ver ?? 0 };
   } catch {
     return null;
   }
@@ -95,6 +96,13 @@ export async function requireAuth(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  // Several routers are mounted under /api/trips/:tripId, so the same request
+  // can pass through requireAuth more than once. Reuse the loaded user.
+  if (req.user) {
+    next();
+    return;
+  }
+
   const token = getTokenFromRequest(req);
 
   if (!token) {
@@ -108,18 +116,41 @@ export async function requireAuth(
     return;
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: payload.sub },
-    select: { id: true, email: true, name: true, image: true, role: true },
-  });
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        image: true,
+        role: true,
+        tokenVersion: true,
+      },
+    });
 
-  if (!user) {
-    res.status(401).json({ error: "Unauthorized" });
-    return;
+    if (!user) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+
+    if (user.tokenVersion !== payload.ver) {
+      res.status(401).json({ error: "Session expired. Please sign in again." });
+      return;
+    }
+
+    req.user = {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      image: user.image,
+      role: user.role,
+    };
+    next();
+  } catch (e) {
+    console.error("Failed to load authenticated user:", e);
+    res.status(503).json({ error: "Authentication is temporarily unavailable" });
   }
-
-  req.user = user;
-  next();
 }
 
 export async function requireAdmin(

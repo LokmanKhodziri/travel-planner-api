@@ -4,6 +4,21 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import {
+  findNearbyActivitiesGeoapify,
+  findNearbyHalalGeoapify,
+  findNearbyMosquesGeoapify,
+  searchPlacesGeoapify,
+} from "./geoapify.js";
+
+/** Geoapify is used automatically when its key is configured. */
+export function getPlacesProvider(): "geoapify" | "google" {
+  return process.env.GEOAPIFY_API_KEY ? "geoapify" : "google";
+}
+
+function usesGeoapify() {
+  return getPlacesProvider() === "geoapify";
+}
 
 function getGooglePlacesApiKey() {
   return process.env.GOOGLE_PLACES_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY;
@@ -41,6 +56,7 @@ export interface NearbyPlace {
   openingHours?: PlaceOpeningHours;
   category?: string;
   about: string;
+  distanceMeters?: number;
 }
 
 export interface PlaceSuggestion {
@@ -122,6 +138,10 @@ function buildPlaceSuggestion(prediction: any): PlaceSuggestion {
 }
 
 export async function searchPlaces(input: string): Promise<PlaceSuggestion[]> {
+  if (usesGeoapify()) {
+    return searchPlacesGeoapify(input);
+  }
+
   const key = getGooglePlacesApiKey();
   if (!key) throw new Error("Google Places API key is not configured");
 
@@ -324,6 +344,10 @@ export async function findNearbyMosques(
   longitude: number,
   radius = 5000,
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyMosquesGeoapify(latitude, longitude, radius);
+  }
+
   const results = await fetchNearbyPlaces(
     latitude,
     longitude,
@@ -341,6 +365,10 @@ export async function findNearbyHalal(
   longitude: number,
   radius = 5000,
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyHalalGeoapify(latitude, longitude, radius);
+  }
+
   const results = await fetchNearbyPlaces(
     latitude,
     longitude,
@@ -368,6 +396,15 @@ export async function findNearbyActivities(
   radius = 5000,
   options: FindNearbyActivitiesOptions = {},
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyActivitiesGeoapify(
+      latitude,
+      longitude,
+      radius,
+      options,
+    );
+  }
+
   const standardSearches = options.extended
     ? [...BASE_ACTIVITY_SEARCHES, ...EXTENDED_ACTIVITY_SEARCHES]
     : [...BASE_ACTIVITY_SEARCHES];
