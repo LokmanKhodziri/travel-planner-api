@@ -3,6 +3,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { getCountyFromCoordinates } from "../services/geocode.js";
 import { parseBody, reorderLocationsSchema } from "../lib/validation.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router();
 
@@ -24,7 +25,7 @@ export interface TransformedLocation {
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const locations = await prisma.location.findMany({
-      where: { trip: { userId: req.user!.id } },
+      where: { trip: tripMemberFilter(req.user!.id) },
       select: {
         id: true,
         locationTitle: true,
@@ -69,7 +70,7 @@ router.delete("/:id", async (req: AuthRequest, res) => {
       return;
     }
     const location = await prisma.location.findFirst({
-      where: { id, tripId, trip: { userId: req.user!.id } },
+      where: { id, tripId, trip: tripMemberFilter(req.user!.id, ["OWNER"]) },
     });
     if (!location) {
       res.status(404).json({ error: "Location not found" });
@@ -100,7 +101,7 @@ router.patch("/reorder", async (req: AuthRequest, res) => {
 
     const { tripId, locationIds } = body;
     const trip = await prisma.trip.findFirst({
-      where: { id: tripId, userId: req.user!.id },
+      where: { id: tripId, ...tripMemberFilter(req.user!.id, ["OWNER"]) },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });

@@ -12,6 +12,7 @@ import {
   travelTimesQuerySchema,
   updateActivitySchema,
 } from "../lib/validation.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
@@ -25,8 +26,17 @@ function activityDateKey(activity: { startTime: Date }) {
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
+    const trip = await prisma.trip.findFirst({
+      where: { id: tripId, ...tripMemberFilter(req.user!.id) },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
     const activities = await prisma.itineraryActivity.findMany({
-      where: { tripId, trip: { userId: req.user!.id } },
+      where: { tripId },
       orderBy: { startTime: "asc" },
     });
     res.json(activities);
@@ -54,7 +64,7 @@ router.post("/", async (req: AuthRequest, res) => {
     } = body;
 
     const trip = await prisma.trip.findFirst({
-      where: { id: tripId, userId: req.user!.id },
+      where: { id: tripId, ...tripMemberFilter(req.user!.id, ["OWNER"]) },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -119,7 +129,7 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
     const orderParam = query.order ?? "";
 
     const activities = await prisma.itineraryActivity.findMany({
-      where: { tripId, trip: { userId: req.user!.id } },
+      where: { tripId, trip: tripMemberFilter(req.user!.id) },
       orderBy: { startTime: "asc" },
     });
     let dayActivities = date
@@ -200,7 +210,11 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
     if (!body) return;
 
     const existing = await prisma.itineraryActivity.findFirst({
-      where: { id: activityId, tripId, trip: { userId: req.user!.id } },
+      where: {
+        id: activityId,
+        tripId,
+        trip: tripMemberFilter(req.user!.id, ["OWNER"]),
+      },
     });
     if (!existing) {
       res.status(404).json({ error: "Activity not found" });
@@ -257,10 +271,13 @@ router.delete("/:activityId", async (req: AuthRequest, res) => {
     const activityId = req.params.activityId as string;
 
     const activity = await prisma.itineraryActivity.findFirst({
-      where: { id: activityId, tripId },
-      include: { trip: true },
+      where: {
+        id: activityId,
+        tripId,
+        trip: tripMemberFilter(req.user!.id, ["OWNER"]),
+      },
     });
-    if (!activity || activity.trip.userId !== req.user!.id) {
+    if (!activity) {
       res.status(404).json({ error: "Activity not found" });
       return;
     }
