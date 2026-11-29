@@ -8,6 +8,7 @@ import {
   parseBody,
   updateExpenseSchema,
 } from "../lib/validation.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
@@ -15,7 +16,7 @@ router.use(requireAuth);
 
 async function getOwnedTrip(tripId: string, userId: string) {
   return prisma.trip.findFirst({
-    where: { id: tripId, userId },
+    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
   });
 }
 
@@ -105,7 +106,7 @@ router.patch("/:expenseId", async (req: AuthRequest, res) => {
     if (!body) return;
 
     const existing = await prisma.tripExpense.findFirst({
-      where: { id: expenseId, tripId, trip: { userId: req.user!.id } },
+      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, ["OWNER"]) },
     });
     if (!existing) {
       res.status(404).json({ error: "Expense not found" });
@@ -158,7 +159,7 @@ router.delete("/:expenseId", async (req: AuthRequest, res) => {
     const expenseId = req.params.expenseId as string;
 
     const existing = await prisma.tripExpense.findFirst({
-      where: { id: expenseId, tripId, trip: { userId: req.user!.id } },
+      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, ["OWNER"]) },
     });
     if (!existing) {
       res.status(404).json({ error: "Expense not found" });

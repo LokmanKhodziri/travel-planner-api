@@ -4,6 +4,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { serializeBudget } from "../lib/serializers.js";
 import { parseBody, saveBudgetSchema } from "../lib/validation.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
@@ -35,7 +36,7 @@ function parseCategoryBudgets(value: unknown) {
 
 async function getOwnedTrip(tripId: string, userId: string) {
   return prisma.trip.findFirst({
-    where: { id: tripId, userId },
+    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
   });
 }
 
