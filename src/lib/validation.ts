@@ -157,6 +157,12 @@ export const updateTripSchema = z
     message: "No trip fields to update",
   });
 
+export const duplicateTripSchema = z.object({
+  title: requiredText(200, "Title").optional(),
+  startDate: optionalDate,
+  endDate: optionalDate,
+});
+
 export const addLocationSchema = z
   .object({
     address: optionalText(500),

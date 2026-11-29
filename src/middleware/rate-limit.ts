@@ -132,3 +132,11 @@ export const uploadLimit = rateLimit({
   windowMs: 60_000,
   max: UPLOAD_MAX_PER_MINUTE,
 });
+
+/** Duplicating a trip clones its itinerary; keep it deliberate. */
+export const DUPLICATE_TRIP_MAX_PER_MINUTE = 10;
+export const duplicateTripLimit = rateLimit({
+  name: "duplicate-trip",
+  windowMs: 60_000,
+  max: DUPLICATE_TRIP_MAX_PER_MINUTE,
+});
