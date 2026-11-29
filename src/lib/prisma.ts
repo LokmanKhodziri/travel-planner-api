@@ -10,7 +10,18 @@ function createPrismaClient() {
     throw new Error("DATABASE_URL is not set");
   }
 
-  const adapter = new PrismaPg({ connectionString });
+  const configuredMax = Number(process.env.DATABASE_POOL_MAX ?? 5);
+  const max =
+    Number.isFinite(configuredMax) && configuredMax > 0
+      ? Math.floor(configuredMax)
+      : 5;
+
+  const adapter = new PrismaPg({
+    connectionString,
+    max,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 10_000,
+  });
   return new PrismaClient({
     adapter,
     log: process.env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],

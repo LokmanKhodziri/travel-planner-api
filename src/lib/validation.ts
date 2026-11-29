@@ -420,3 +420,8 @@ export function parseQuery<S extends z.ZodTypeAny>(
   }
   return result.data;
 }
+
+export const paginationQuerySchema = z.object({
+  page: z.coerce.number().int().positive().max(10_000).default(1),
+  limit: z.coerce.number().int().positive().max(100).default(25),
+});
