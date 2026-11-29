@@ -425,3 +425,18 @@ export const paginationQuerySchema = z.object({
   page: z.coerce.number().int().positive().max(10_000).default(1),
   limit: z.coerce.number().int().positive().max(100).default(25),
 });
+
+export const tripMemberRoleSchema = z.enum(["EDITOR", "VIEWER"]);
+
+export const addTripMemberSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email("Valid email required")
+    .transform((value) => value.toLowerCase()),
+  role: tripMemberRoleSchema,
+});
+
+export const updateTripMemberSchema = z.object({
+  role: tripMemberRoleSchema,
+});
