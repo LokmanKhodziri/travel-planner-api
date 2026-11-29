@@ -2,12 +2,14 @@ import { Router } from "express";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { getCountyFromCoordinates } from "../services/geocode.js";
+import { parseBody, reorderLocationsSchema } from "../lib/validation.js";
 
 const router = Router();
 
 router.use(requireAuth);
 
 export interface TransformedLocation {
+  id: string;
   name: string;
   latitude: number;
   longitude: number;
@@ -24,6 +26,7 @@ router.get("/", async (req: AuthRequest, res) => {
     const locations = await prisma.location.findMany({
       where: { trip: { userId: req.user!.id } },
       select: {
+        id: true,
         locationTitle: true,
         latitude: true,
         longitude: true,
@@ -37,6 +40,7 @@ router.get("/", async (req: AuthRequest, res) => {
       locations.map(async (loc) => {
         const geo = await getCountyFromCoordinates(loc.latitude, loc.longitude);
         return {
+          id: loc.id,
           name: `${loc.trip.title} - ${geo.formattedAddress}`,
           latitude: loc.latitude,
           longitude: loc.longitude,
@@ -76,7 +80,7 @@ router.delete("/:id", async (req: AuthRequest, res) => {
       where: { tripId },
       orderBy: { order: "asc" },
     });
-    await Promise.all(
+    await prisma.$transaction(
       remaining.map((loc, index) =>
         prisma.location.update({ where: { id: loc.id }, data: { order: index } })
       )
@@ -91,11 +95,10 @@ router.delete("/:id", async (req: AuthRequest, res) => {
 // PATCH /api/locations/reorder – body: { tripId, locationIds: string[] }
 router.patch("/reorder", async (req: AuthRequest, res) => {
   try {
-    const { tripId, locationIds } = req.body;
-    if (!tripId || !Array.isArray(locationIds)) {
-      res.status(400).json({ error: "tripId and locationIds required" });
-      return;
-    }
+    const body = parseBody(reorderLocationsSchema, req, res);
+    if (!body) return;
+
+    const { tripId, locationIds } = body;
     const trip = await prisma.trip.findFirst({
       where: { id: tripId, userId: req.user!.id },
     });
@@ -103,7 +106,7 @@ router.patch("/reorder", async (req: AuthRequest, res) => {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
-    await Promise.all(
+    await prisma.$transaction(
       locationIds.map((locationId: string, index: number) =>
         prisma.location.updateMany({
           where: { id: locationId, tripId },

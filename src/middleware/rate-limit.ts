@@ -1,0 +1,126 @@
+import type { Response, NextFunction } from "express";
+import type { AuthRequest } from "./auth.js";
+
+type Bucket = { count: number; resetAt: number };
+
+const buckets = new Map<string, Bucket>();
+let pruneCounter = 0;
+
+function pruneExpired(now: number) {
+  pruneCounter += 1;
+  if (pruneCounter % 200 !== 0) return;
+  for (const [key, bucket] of buckets) {
+    if (now >= bucket.resetAt) buckets.delete(key);
+  }
+}
+
+export function rateLimit(options: {
+  name: string;
+  windowMs: number;
+  max: number;
+}) {
+  return (req: AuthRequest, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    pruneExpired(now);
+
+    const identity = req.user?.id ?? req.ip ?? "anonymous";
+    const key = `${options.name}:${identity}`;
+    let bucket = buckets.get(key);
+    if (!bucket || now >= bucket.resetAt) {
+      bucket = { count: 0, resetAt: now + options.windowMs };
+      buckets.set(key, bucket);
+    }
+
+    bucket.count += 1;
+    const remaining = Math.max(0, options.max - bucket.count);
+    const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+
+    res.setHeader("X-RateLimit-Limit", String(options.max));
+    res.setHeader("X-RateLimit-Remaining", String(remaining));
+    res.setHeader("X-RateLimit-Reset", String(Math.ceil(bucket.resetAt / 1000)));
+
+    if (bucket.count > options.max) {
+      res.setHeader("Retry-After", String(retryAfter));
+      res.status(429).json({
+        error: "Too many requests. Please wait before trying again.",
+        retryAfter,
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+export const PLACES_LOOKUP_MAX_PER_MINUTE = 30;
+export const PLACES_SEARCH_MAX_PER_MINUTE = 60;
+export const EXCHANGE_RATE_MAX_PER_MINUTE = 120;
+export const TRIP_COVER_MAX_PER_MINUTE = 60;
+export const SHARED_TRIP_MAX_PER_MINUTE = 120;
+export const SHARED_SUGGESTION_MAX_PER_10_MINUTES = 5;
+export const PLACE_VERIFICATION_MAX_PER_MINUTE = 30;
+export const AUTH_ATTEMPT_MAX_PER_MINUTE = 10;
+export const AUTH_REFRESH_MAX_PER_MINUTE = 120;
+
+/** Nearby, recommendations, travel times — these can fan out to Google. */
+export const placesLookupLimit = rateLimit({
+  name: "places-lookup",
+  windowMs: 60_000,
+  max: PLACES_LOOKUP_MAX_PER_MINUTE,
+});
+
+/** Autocomplete while typing. */
+export const placesSearchLimit = rateLimit({
+  name: "places-search",
+  windowMs: 60_000,
+  max: PLACES_SEARCH_MAX_PER_MINUTE,
+});
+
+/** Password guessing protection for login/signup. */
+export const authAttemptLimit = rateLimit({
+  name: "auth-attempt",
+  windowMs: 60_000,
+  max: AUTH_ATTEMPT_MAX_PER_MINUTE,
+});
+
+/** Refresh-token rotation happens from the web middleware and API client. */
+export const authRefreshLimit = rateLimit({
+  name: "auth-refresh",
+  windowMs: 60_000,
+  max: AUTH_REFRESH_MAX_PER_MINUTE,
+});
+
+/** Historical FX lookups for expense conversion. */
+export const exchangeRateLimit = rateLimit({
+  name: "exchange-rate",
+  windowMs: 60_000,
+  max: EXCHANGE_RATE_MAX_PER_MINUTE,
+});
+
+/** Public trip-cover images; only map images for rounded coordinates. */
+export const tripCoverLimit = rateLimit({
+  name: "trip-cover",
+  windowMs: 60_000,
+  max: TRIP_COVER_MAX_PER_MINUTE,
+});
+
+/** Public share links; tokens are unguessable but still rate-limited by IP. */
+export const sharedTripLimit = rateLimit({
+  name: "shared-trip",
+  windowMs: 60_000,
+  max: SHARED_TRIP_MAX_PER_MINUTE,
+});
+
+/** Guest suggestions are unauthenticated, so keep the write rate low. */
+export const sharedSuggestionLimit = rateLimit({
+  name: "shared-suggestion",
+  windowMs: 10 * 60_000,
+  max: SHARED_SUGGESTION_MAX_PER_10_MINUTES,
+});
+
+/** Community place trust votes; one verdict per user per place. */
+export const placeVerificationLimit = rateLimit({
+  name: "place-verification",
+  windowMs: 60_000,
+  max: PLACE_VERIFICATION_MAX_PER_MINUTE,
+});

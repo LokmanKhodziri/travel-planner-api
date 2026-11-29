@@ -1,23 +1,35 @@
 import type { Response } from "express";
 import { Router } from "express";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
+import { placesLookupLimit } from "../middleware/rate-limit.js";
+import { prisma } from "../lib/prisma.js";
 import { getOwnedTrip, resolveTripCoordinates } from "../lib/trip-utils.js";
 import { getPrayerTimings } from "../services/aladhan.js";
 import {
   findNearbyActivities,
   findNearbyHalal,
   findNearbyMosques,
+  getPlacesProvider,
 } from "../services/places.js";
+import {
+  findActivitiesAlongRouteGeoapify,
+  findHalalAlongRouteGeoapify,
+  findMosquesAlongRouteGeoapify,
+} from "../services/geoapify.js";
+import {
+  nearbyQuerySchema,
+  parseQuery,
+  prayerTimesQuerySchema,
+  recommendationsQuerySchema,
+  routeQuerySchema,
+} from "../lib/validation.js";
 
 const router = Router({ mergeParams: true });
 
 router.use(requireAuth);
 
-function requireDate(value: unknown): string | null {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    return null;
-  }
-  return value;
+function activityDateKey(activity: { startTime: Date }) {
+  return activity.startTime.toISOString().slice(0, 10);
 }
 
 async function getTripCoordsOrError(req: AuthRequest, res: Response) {
@@ -43,19 +55,30 @@ async function getTripCoordsOrError(req: AuthRequest, res: Response) {
 // GET /api/trips/:tripId/prayer-times?date=YYYY-MM-DD
 router.get("/prayer-times", async (req: AuthRequest, res) => {
   try {
-    const date = requireDate(req.query.date);
-    if (!date) {
-      res.status(400).json({ error: "date query required (YYYY-MM-DD)" });
-      return;
-    }
+    const query = parseQuery(prayerTimesQuerySchema, req, res);
+    if (!query) return;
 
     const context = await getTripCoordsOrError(req, res);
     if (!context) return;
 
+    const settings = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: {
+        prayerMethod: true,
+        asrSchool: true,
+        highLatitudeRule: true,
+      },
+    });
+
     const timings = await getPrayerTimings(
       context.coords.latitude,
       context.coords.longitude,
-      date,
+      query.date,
+      {
+        method: settings?.prayerMethod ?? 2,
+        school: settings?.asrSchool ?? 0,
+        latitudeAdjustmentMethod: settings?.highLatitudeRule ?? null,
+      },
     );
     res.json(timings);
   } catch (e) {
@@ -67,16 +90,17 @@ router.get("/prayer-times", async (req: AuthRequest, res) => {
 });
 
 // GET /api/trips/:tripId/nearby/mosques?radius=5000&latitude=&longitude=
-router.get("/nearby/mosques", async (req: AuthRequest, res) => {
+router.get("/nearby/mosques", placesLookupLimit, async (req: AuthRequest, res) => {
   try {
     const context = await getTripCoordsOrError(req, res);
     if (!context) return;
 
-    const queryLat = Number(req.query.latitude);
-    const queryLng = Number(req.query.longitude);
-    const latitude = Number.isFinite(queryLat) ? queryLat : context.coords.latitude;
-    const longitude = Number.isFinite(queryLng) ? queryLng : context.coords.longitude;
-    const radius = Number(req.query.radius) || 5000;
+    const query = parseQuery(nearbyQuerySchema, req, res);
+    if (!query) return;
+
+    const latitude = query.latitude ?? context.coords.latitude;
+    const longitude = query.longitude ?? context.coords.longitude;
+    const radius = query.radius ?? 5000;
     const places = await findNearbyMosques(latitude, longitude, radius);
 
     res.json(places);
@@ -89,17 +113,18 @@ router.get("/nearby/mosques", async (req: AuthRequest, res) => {
 });
 
 // GET /api/trips/:tripId/nearby/halal?radius=5000
-router.get("/nearby/halal", async (req: AuthRequest, res) => {
+router.get("/nearby/halal", placesLookupLimit, async (req: AuthRequest, res) => {
   try {
     const context = await getTripCoordsOrError(req, res);
     if (!context) return;
 
-    const radius = Number(req.query.radius) || 5000;
-    const places = await findNearbyHalal(
-      context.coords.latitude,
-      context.coords.longitude,
-      radius,
-    );
+    const query = parseQuery(nearbyQuerySchema, req, res);
+    if (!query) return;
+
+    const latitude = query.latitude ?? context.coords.latitude;
+    const longitude = query.longitude ?? context.coords.longitude;
+    const radius = query.radius ?? 5000;
+    const places = await findNearbyHalal(latitude, longitude, radius);
 
     res.json(places);
   } catch (e) {
@@ -110,8 +135,121 @@ router.get("/nearby/halal", async (req: AuthRequest, res) => {
   }
 });
 
+// GET /api/trips/:tripId/nearby/activities?radius=5000&latitude=&longitude=
+router.get("/nearby/activities", placesLookupLimit, async (req: AuthRequest, res) => {
+  try {
+    const context = await getTripCoordsOrError(req, res);
+    if (!context) return;
+
+    const query = parseQuery(nearbyQuerySchema, req, res);
+    if (!query) return;
+
+    const latitude = query.latitude ?? context.coords.latitude;
+    const longitude = query.longitude ?? context.coords.longitude;
+    const radius = query.radius ?? 5000;
+    const places = await findNearbyActivities(latitude, longitude, radius, {
+      limit: 12,
+    });
+
+    res.json(places);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({
+      error: (e as Error).message ?? "Failed to fetch nearby food and attractions",
+    });
+  }
+});
+
+// GET /api/trips/:tripId/nearby/route?date=YYYY-MM-DD&buffer=500
+router.get("/nearby/route", placesLookupLimit, async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.tripId as string;
+    const query = parseQuery(routeQuerySchema, req, res);
+    if (!query) return;
+
+    const trip = await getOwnedTrip(tripId, req.user!.id);
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const buffer = query.buffer ?? 500;
+    const stops = trip.activities
+      .filter(
+        (activity) =>
+          activityDateKey(activity) === query.date &&
+          activity.latitude != null &&
+          activity.longitude != null,
+      )
+      .sort((left, right) => left.startTime.getTime() - right.startTime.getTime());
+    const coordinates = stops.map(
+      (activity) => [activity.longitude!, activity.latitude!] as [number, number],
+    );
+
+    let center = coordinates.length > 0
+      ? {
+          latitude:
+            coordinates.reduce((total, [, latitude]) => total + latitude, 0) /
+            coordinates.length,
+          longitude:
+            coordinates.reduce((total, [longitude]) => total + longitude, 0) /
+            coordinates.length,
+        }
+      : null;
+
+    if (!center) {
+      const context = await getTripCoordsOrError(req, res);
+      if (!context) return;
+      center = {
+        latitude: context.coords.latitude,
+        longitude: context.coords.longitude,
+      };
+    }
+
+    const provider = getPlacesProvider();
+    const useRouteSearch =
+      provider === "geoapify" && coordinates.length >= 2;
+
+    let mosques;
+    let halal;
+    let explore;
+
+    if (useRouteSearch) {
+      [mosques, halal, explore] = await Promise.all([
+        findMosquesAlongRouteGeoapify(coordinates, buffer),
+        findHalalAlongRouteGeoapify(coordinates, buffer),
+        findActivitiesAlongRouteGeoapify(coordinates, buffer),
+      ]);
+    } else {
+      const radius = coordinates.length === 1 ? Math.max(buffer, 1000) : 5000;
+      [mosques, halal, explore] = await Promise.all([
+        findNearbyMosques(center.latitude, center.longitude, radius),
+        findNearbyHalal(center.latitude, center.longitude, radius),
+        findNearbyActivities(center.latitude, center.longitude, radius, {
+          limit: 12,
+        }),
+      ]);
+    }
+
+    res.json({
+      date: query.date,
+      buffer,
+      stops: coordinates.length,
+      source: provider,
+      mosques,
+      halal,
+      explore,
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({
+      error: (e as Error).message ?? "Failed to fetch places along the route",
+    });
+  }
+});
+
 // GET /api/trips/:tripId/activity-recommendations?radius=5000
-router.get("/activity-recommendations", async (req: AuthRequest, res) => {
+router.get("/activity-recommendations", placesLookupLimit, async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
     const trip = await getOwnedTrip(tripId, req.user!.id);
@@ -127,12 +265,14 @@ router.get("/activity-recommendations", async (req: AuthRequest, res) => {
       return;
     }
 
-    const radius = Number(req.query.radius) || 5000;
-    const excludeIds =
-      typeof req.query.exclude === "string" && req.query.exclude.trim()
-        ? req.query.exclude.split(",").map((id) => id.trim()).filter(Boolean)
-        : [];
-    const extended = req.query.extended === "true" || req.query.extended === "1";
+    const query = parseQuery(recommendationsQuerySchema, req, res);
+    if (!query) return;
+
+    const radius = query.radius ?? 5000;
+    const excludeIds = query.exclude
+      ? query.exclude.split(",").map((id) => id.trim()).filter(Boolean)
+      : [];
+    const extended = query.extended === "true" || query.extended === "1";
     const rows = await Promise.all(
       trip.locations.slice(0, 5).map(async (location) => {
         try {
@@ -170,7 +310,11 @@ router.get("/activity-recommendations", async (req: AuthRequest, res) => {
 
     res.json({
       radius,
-      source: "Google Places live search",
+      source: `${getPlacesProvider() === "geoapify" ? "Geoapify" : "Google Places"} (cached)`,
+      attribution:
+        getPlacesProvider() === "geoapify"
+          ? "Powered by Geoapify · © OpenStreetMap contributors"
+          : undefined,
       note: "Recommendations are based on your saved trip locations. Places already in your itinerary are hidden automatically.",
       rows,
     });

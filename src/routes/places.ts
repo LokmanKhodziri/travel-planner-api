@@ -1,20 +1,18 @@
 import { Router } from "express";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
+import { placesSearchLimit } from "../middleware/rate-limit.js";
 import { searchPlaces } from "../services/places.js";
+import { parseQuery, placesSearchQuerySchema } from "../lib/validation.js";
 
 const router = Router();
 router.use(requireAuth);
 
-router.get("/search", async (req: AuthRequest, res) => {
-  const input =
-    typeof req.query.input === "string" ? req.query.input.trim() : "";
-  if (!input) {
-    res.status(400).json({ error: "input query required" });
-    return;
-  }
+router.get("/search", placesSearchLimit, async (req: AuthRequest, res) => {
+  const query = parseQuery(placesSearchQuerySchema, req, res);
+  if (!query) return;
 
   try {
-    const suggestions = await searchPlaces(input);
+    const suggestions = await searchPlaces(query.input);
     res.json(suggestions);
   } catch (e) {
     console.error(e);

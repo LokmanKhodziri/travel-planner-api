@@ -2,13 +2,14 @@
 
 Express backend for **Musafir-Go**, a Muslim-friendly travel planner. Handles authentication, trips, locations, timed activities, expenses & budget, prayer times, nearby mosques/Halal, activity recommendations, and admin reporting.
 
-**Stack:** Express · Prisma 7 · PostgreSQL · Passport (Google/GitHub OAuth) · JWT sessions
+**Stack:** Express · Prisma 7 · PostgreSQL · Zod · Passport (Google/GitHub OAuth) · JWT sessions
+**Places/geocoding:** Geoapify (recommended, free tier) or Google Maps (fallback)
 
 ## Prerequisites
 
 - Node.js **≥ 20.19**
 - PostgreSQL database (e.g. [Neon](https://neon.tech))
-- Google Cloud project with **Geocoding API** and **Places API** enabled (for locations, mosques, Halal, recommendations)
+- A **Geoapify** API key (recommended, free tier) **or** a Google Cloud project with **Geocoding API** and **Places API** enabled
 
 ## Setup
 
@@ -35,6 +36,12 @@ Express backend for **Musafir-Go**, a Muslim-friendly travel planner. Handles au
 
 > **Prisma 7:** `DATABASE_URL` is read from `prisma.config.ts` at the project root, not from `schema.prisma`.
 
+## Places provider
+
+Set `GEOAPIFY_API_KEY` to use Geoapify for nearby mosques/halal, activity recommendations, autocomplete, geocoding, reverse geocoding, and travel-time routing. It has a free tier (3,000 credits/day, no credit card) and specific OSM categories such as `religion.place_of_worship.islam` and `halal`.
+
+If `GEOAPIFY_API_KEY` is empty, the API falls back to the existing Google Places/Geocoding/Distance Matrix implementation. The active provider is shown in `GET /api/admin/settings`.
+
 ## Scripts
 
 | Script | Description |
@@ -43,9 +50,23 @@ Express backend for **Musafir-Go**, a Muslim-friendly travel planner. Handles au
 | `npm run build` | `prisma generate` + TypeScript compile |
 | `npm start` | Run compiled `dist/index.js` |
 | `npm run db:generate` | Regenerate Prisma client |
-| `npm run db:push` | Push schema to DB (no migration files) |
-| `npm run db:migrate` | Run migrations (`prisma migrate deploy`) |
+| `npm run db:push` | Push schema without migration history (local experiments only) |
+| `npm run db:migrate` | Apply committed migrations in staging/production (`prisma migrate deploy`) |
+| `npm run db:migrate:dev` | Create and apply a migration during local development |
+| `npm run db:migrate:status` | Show migration status |
+| `npm run db:seed:demo` | Seed demo trips |
 | `npm run db:studio` | Open Prisma Studio |
+| `npm test` | Run API unit tests (`node:test`) |
+
+## Database migrations
+
+The repository includes a baseline migration
+(`prisma/migrations/20261129000000_baseline`) that matches the current schema.
+It has been marked applied against the existing database.
+
+- **Production/staging:** run `npm run db:migrate` before starting a new API build.
+- **Local changes:** use `npm run db:migrate:dev -- --name your_change` and commit the generated migration.
+- Avoid `prisma db push` in production; it does not create deployable migration history.
 
 ## Environment variables
 
@@ -57,36 +78,54 @@ Express backend for **Musafir-Go**, a Muslim-friendly travel planner. Handles au
 | `FRONTEND_URL` | Yes* | Next.js app URL (post-login redirects) |
 | `CORS_ORIGINS` | No | Comma-separated extra allowed origins |
 | `VERCEL_PREVIEW_ORIGIN_REGEX` | No | Regex to allow Vercel preview deploys |
+| `TRUST_PROXY` | No | Reverse-proxy hops (or `true`) so `req.ip` is correct behind Render/Vercel/nginx |
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `JWT_SECRET` | Yes | Secret for signing JWTs |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | For Google OAuth | From Google Cloud Console |
 | `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | For GitHub OAuth | From GitHub Developer Settings |
-| `GOOGLE_MAPS_API_KEY` | For maps features | Geocoding + Places API |
+| `GOOGLE_MAPS_API_KEY` | For maps features | Geocoding + Places API fallback |
+| `GEOAPIFY_API_KEY` | Recommended | When set, places, autocomplete, geocoding, and travel times use Geoapify (free tier, no card) |
 | `ALADHAN_API_BASE` | No | Prayer times API (default `https://api.aladhan.com/v1`) |
-| `ADMIN_EMAILS` | No | Comma-separated emails granted `ADMIN` role (default `admin123@travel.com`) |
+| `ADMIN_EMAILS` | No | Comma-separated emails granted `ADMIN` role on signup/OAuth (empty disables admin bootstrap) |
+| `SENTRY_DSN` | No | Sentry DSN for API error monitoring; disabled when empty |
+| `SENTRY_ENVIRONMENT` | No | Sentry environment label |
+| `SENTRY_TRACES_SAMPLE_RATE` | No | Trace sample rate, e.g. `0.1` |
+| `RESEND_API_KEY` | For email delivery | Resend API key for verification and password-reset emails. Without it, links are logged to the API console and returned as `dev…Url` in non-production. |
+| `EMAIL_FROM` | No | Sender, e.g. `Musafir-Go <no-reply@yourdomain.com>` |
+| `COOKIE_DOMAIN` | Recommended for subdomains | Shared parent domain for auth cookies, e.g. `.example.com`, so the web app and API can read the same session |
+| `COOKIE_SECURE` | No | `true`/`false`; defaults to `true` in production. Set `false` only for local HTTP testing. |
 
 \*Required for OAuth and frontend integration in production.
 
 **OAuth setup helper:** `GET /auth/setup` returns the exact callback URLs to register in Google/GitHub consoles.
 
+**Deployment:** see `../DEPLOYMENT.md` for environments, secrets, migrations, health checks and the release flow.
+
 ## Authentication
 
-All `/api/*` routes (except health) require a valid JWT via:
+All `/api/*` routes require a valid JWT via:
 
-- `Authorization: Bearer <token>` header, or
-- `jwt` cookie
+- an **HttpOnly `jwt` cookie** (the web app), or
+- an `Authorization: Bearer <token>` header (mobile/native clients, scripts).
+
+Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The API also sets an HttpOnly `refresh` cookie. Password changes and password resets increment `User.tokenVersion`, which invalidates every previously issued access token immediately.
 
 ### Auth routes (`/auth`)
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/auth/signup` | Email/password registration |
+| `POST` | `/auth/signup` | Email/password registration; sends a verification email |
 | `POST` | `/auth/login` | Email/password sign-in |
+| `POST` | `/auth/verify-email` | Verify an email from a link token |
+| `POST` | `/auth/resend-verification` | Resend verification (auth required) |
+| `POST` | `/auth/forgot-password` | Request a reset link; always returns success |
+| `POST` | `/auth/reset-password` | Set a new password and revoke all sessions |
 | `GET` | `/auth/google` | Start Google OAuth |
-| `GET` | `/auth/google/callback` | Google callback → redirect to frontend with `?token=JWT` |
+| `GET` | `/auth/google/callback` | Google callback → sets auth cookies → frontend `/auth/callback` |
 | `GET` | `/auth/github` | Start GitHub OAuth |
-| `GET` | `/auth/github/callback` | GitHub callback |
-| `POST` | `/auth/logout` | Invalidate server session |
+| `GET` | `/auth/github/callback` | GitHub callback → sets auth cookies |
+| `POST` | `/auth/refresh` | Rotate refresh token and issue a new access JWT |
+| `POST` | `/auth/logout` | Revoke this device's refresh session and clear cookies |
 | `GET` | `/auth/setup` | Dev helper: OAuth URLs and config status |
 
 ### Profile (`/api/auth/me`)
@@ -94,19 +133,37 @@ All `/api/*` routes (except health) require a valid JWT via:
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/auth/me` | Current user profile + trip stats |
+| `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, expenses, suggestions and trust votes |
 | `PATCH` | `/api/auth/me` | Update `name`, `homeCity`, `timezone`, `image` |
-| `POST` | `/api/auth/me/password` | Change password (email accounts only) |
+| `POST` | `/api/auth/me/password` | Change password (verifies current password; revokes other devices) |
+| `DELETE` | `/api/auth/me` | Permanently delete the account; password + `confirm: "DELETE"` required for password accounts |
 
-## API reference
+## Health and observability
 
-### Trips (`/api/trips`) — auth required
+| Endpoint | Purpose |
+|---|---|
+| `GET /health/live` | Process is running; no database check |
+| `GET /health/ready` | Process and database are ready |
+| `GET /health` | Alias for `/health/ready` |
+
+Every response includes `X-Request-Id`. Requests with status >= 400 or duration >= 1.5s are logged as JSON with the request ID, method, path, status and duration. Query strings and bodies are not logged.
+
+## API reference### Trips (`/api/trips`) — auth required
 
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/trips` | List current user's trips |
 | `GET` | `/api/trips/:id` | Trip with locations and activities |
 | `POST` | `/api/trips` | Create trip (`title`, `description`, `startDate`, `endDate`, optional `imageUrl`) |
-| `DELETE` | `/api/trips/:id` | Delete trip (and related locations, activities, expenses, budget) |
+| `PATCH` | `/api/trips/:id` | Update trip title, description, dates or cover image |
+| `GET` | `/api/trips/:id/share` | Get the current view-only share token (owner/admin) |
+| `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
+| `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
+| `DELETE` | `/api/trips/:id/share` | Revoke the share link |
+| `GET` | `/api/trips/:id/suggestions` | Owner/admin suggestion inbox |
+| `PATCH` | `/api/trips/:id/suggestions/:suggestionId` | Resolve or reopen a suggestion |
+| `DELETE` | `/api/trips/:id/suggestions/:suggestionId` | Delete a suggestion |
+| `DELETE` | `/api/trips/:id` | Delete trip (and related locations, activities, expenses, budget, suggestions) |
 | `POST` | `/api/trips/:tripId/locations` | Add location (`address` and/or `latitude`/`longitude`, optional `locationTitle`) |
 | `POST` | `/api/trips/:tripId/locations/sync-from-activities` | Sync saved places from activity coordinates |
 
@@ -124,9 +181,11 @@ Requires at least one saved trip location (except recommendations, which uses al
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/trips/:tripId/prayer-times?date=YYYY-MM-DD` | Daily prayer timings (Aladhan) |
+| `GET` | `/api/trips/:tripId/prayer-times?date=YYYY-MM-DD` | Prayer times for the first trip location using the user's method, Asr madhab and high-latitude rule; includes Hijri date |
 | `GET` | `/api/trips/:tripId/nearby/mosques?radius=5000&latitude=&longitude=` | Nearby mosques (optional coords override trip center) |
-| `GET` | `/api/trips/:tripId/nearby/halal?radius=5000` | Nearby Halal restaurants |
+| `GET` | `/api/trips/:tripId/nearby/halal?radius=5000&latitude=&longitude=` | Nearby Halal places (optional coords override trip center) |
+| `GET` | `/api/trips/:tripId/nearby/activities?radius=5000&latitude=&longitude=` | Nearby food and attractions (optional coords override trip center) |
+| `GET` | `/api/trips/:tripId/nearby/route?date=YYYY-MM-DD&buffer=500` | Today's mosques, halal places and attractions within a corridor around the day's stops |
 | `GET` | `/api/trips/:tripId/activity-recommendations?radius=5000&exclude=&extended=` | Activity suggestions near each saved location |
 
 ### Activities (`/api/trips/:tripId/activities`) — auth required
@@ -146,7 +205,7 @@ Categories: `TRANSPORT`, `ACCOMMODATION`, `FOOD`, `ACTIVITIES`, `SHOPPING`, `OTH
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/trips/:tripId/expenses` | List expenses |
-| `POST` | `/api/trips/:tripId/expenses` | Create expense (optional `activityId` link) |
+| `POST` | `/api/trips/:tripId/expenses` | Create expense (optional `activityId`, `paidBy`, `splitBetween`) |
 | `PATCH` | `/api/trips/:tripId/expenses/:expenseId` | Update expense |
 | `DELETE` | `/api/trips/:tripId/expenses/:expenseId` | Delete expense |
 
@@ -162,7 +221,30 @@ Categories: `TRANSPORT`, `ACCOMMODATION`, `FOOD`, `ACTIVITIES`, `SHOPPING`, `OTH
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/places/search?input=` | Google Places autocomplete for activity/location forms |
+| `GET` | `/api/places/search?input=` | Places autocomplete (Geoapify or Google fallback) |
+| `GET` | `/api/places/verifications?keys=key1,key2` | Community trust summaries for up to 50 mosques/Halal places |
+| `POST` | `/api/places/verifications` | Upsert a user's `CONFIRMED` or `REPORTED` verdict for a place |
+| `GET` | `/api/place-photo?query=Tokyo%20Tower` | Geocode a place and return a related photo, coordinates and attribution (Geoapify/Wikipedia) |
+
+### Exchange rates (`/api/exchange-rate`) — auth required
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/exchange-rate?from=USD&to=MYR&date=YYYY-MM-DD` | Historical rate for expense conversion (free currency API, cached) |
+
+### Trip cover (`/api/trip-cover`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/trip-cover?latitude=&longitude=` | Public Geoapify static map image; no key exposed to the browser |
+
+### Public sharing (`/api/shared`)
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/shared/trips/:token` | Public read-only trip for a share link; no auth required |
+| `GET` | `/api/shared/trips/:token/suggestions` | Public guest-visible suggestions for the shared trip |
+| `POST` | `/api/shared/trips/:token/suggestions` | Leave a guest suggestion (name, note, optional activity/day; rate-limited, no account required) |
 
 ### Admin (`/api/admin`) — `ADMIN` role required
 
@@ -180,7 +262,7 @@ Categories: `TRANSPORT`, `ACCOMMODATION`, `FOOD`, `ACTIVITIES`, `SHOPPING`, `OTH
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/health` | `{ ok: true }` |
+| `GET` | `/health` | `{ ok: true, database: "up" }`, or `503` when Postgres is unreachable |
 
 ## Project structure
 

@@ -2,6 +2,8 @@ import { Router } from "express";
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
+import { serializeBudget } from "../lib/serializers.js";
+import { parseBody, saveBudgetSchema } from "../lib/validation.js";
 
 const router = Router({ mergeParams: true });
 
@@ -49,7 +51,7 @@ router.get("/", async (req: AuthRequest, res) => {
     const budget = await prisma.tripBudget.findUnique({
       where: { tripId },
     });
-    res.json(budget);
+    res.json(serializeBudget(budget));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to fetch budget" });
@@ -59,18 +61,18 @@ router.get("/", async (req: AuthRequest, res) => {
 router.put("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
+    const body = parseBody(saveBudgetSchema, req, res);
+    if (!body) return;
+
     const trip = await getOwnedTrip(tripId, req.user!.id);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
 
-    const currency =
-      typeof req.body.currency === "string" && req.body.currency.trim()
-        ? req.body.currency.trim().toUpperCase()
-        : "MYR";
-    const totalAmount = parseAmount(req.body.totalAmount);
-    const categoryBudgets = parseCategoryBudgets(req.body.categoryBudgets);
+    const currency = body.currency ?? "MYR";
+    const totalAmount = body.totalAmount ?? null;
+    const categoryBudgets = parseCategoryBudgets(body.categoryBudgets);
 
     if (totalAmount == null && !categoryBudgets) {
       res.status(400).json({
@@ -93,7 +95,7 @@ router.put("/", async (req: AuthRequest, res) => {
         categoryBudgets: categoryBudgets ?? Prisma.JsonNull,
       },
     });
-    res.json(budget);
+    res.json(serializeBudget(budget));
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to save budget" });

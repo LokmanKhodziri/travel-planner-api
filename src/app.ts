@@ -2,7 +2,14 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import passport from "passport";
+import type { NextFunction, Request, Response } from "express";
 import "./config/passport.js";
+import { prisma } from "./lib/prisma.js";
+import {
+  requestContext,
+  type RequestWithId,
+} from "./middleware/request-context.js";
+import { captureException } from "./lib/monitoring.js";
 import authRoutes from "./routes/auth.js";
 import meRoutes from "./routes/me.js";
 import tripsRoutes from "./routes/trips.js";
@@ -12,10 +19,22 @@ import activitiesRoutes from "./routes/activities.js";
 import expensesRoutes from "./routes/expenses.js";
 import budgetRoutes from "./routes/budget.js";
 import placesRoutes from "./routes/places.js";
+import placeVerificationRoutes from "./routes/place-verifications.js";
+import placePhotoRoutes from "./routes/place-photo.js";
+import exchangeRoutes from "./routes/exchange.js";
+import tripCoverRoutes from "./routes/trip-cover.js";
+import sharedRoutes from "./routes/shared.js";
 import adminRoutes from "./routes/admin.js";
 
 const app = express();
 const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
+
+app.use(requestContext);
+
+const trustProxy = process.env.TRUST_PROXY?.trim();
+if (trustProxy) {
+  app.set("trust proxy", trustProxy === "true" ? true : Number(trustProxy));
+}
 const allowedOrigins = new Set(
   [
     FRONTEND_URL,
@@ -67,9 +86,93 @@ app.use("/api/trips/:tripId/expenses", expensesRoutes);
 app.use("/api/trips/:tripId/budget", budgetRoutes);
 app.use("/api/locations", locationsRoutes);
 app.use("/api/places", placesRoutes);
+app.use("/api/places/verifications", placeVerificationRoutes);
+app.use("/api/place-photo", placePhotoRoutes);
+app.use("/api/exchange-rate", exchangeRoutes);
+app.use("/api/trip-cover", tripCoverRoutes);
+app.use("/api/shared", sharedRoutes);
 app.use("/api/admin", adminRoutes);
 
 // Health
-app.get("/health", (_, res) => res.json({ ok: true }));
+const APP_VERSION =
+  process.env.APP_VERSION ??
+  process.env.RENDER_GIT_COMMIT ??
+  process.env.VERCEL_GIT_COMMIT_SHA ??
+  "dev";
+
+app.get("/health/live", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    ok: true,
+    service: "musafir-go-api",
+    version: APP_VERSION,
+    uptimeSeconds: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get(["/health", "/health/ready"], async (req: RequestWithId, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ok: true,
+      database: "up",
+      service: "musafir-go-api",
+      version: APP_VERSION,
+      uptimeSeconds: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+      requestId: req.requestId,
+    });
+  } catch (e) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        requestId: req.requestId,
+        message: "Health check failed",
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+    res.status(503).json({
+      ok: false,
+      database: "down",
+      requestId: req.requestId,
+    });
+  }
+});
+
+// Last-resort handler for errors that escape a route's own try/catch.
+app.use(
+  (
+    error: Error,
+    req: RequestWithId,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    const requestId = req.requestId ?? "unknown";
+    captureException(error, {
+      requestId,
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+    });
+    console.error(
+      JSON.stringify({
+        level: "error",
+        requestId,
+        method: req.method,
+        path: req.originalUrl.split("?")[0],
+        message: error.message,
+        stack: process.env.NODE_ENV === "production" ? undefined : error.stack,
+      }),
+    );
+
+    if (res.headersSent) {
+      next(error);
+      return;
+    }
+
+    res.status(500).json({ error: "Internal server error", requestId });
+  },
+);
 
 export default app;

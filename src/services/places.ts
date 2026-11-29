@@ -1,3 +1,25 @@
+import {
+  CACHE_TTL_MS,
+  cached,
+  fetchWithTimeout,
+  roundCoord,
+} from "../lib/ttl-cache.js";
+import {
+  findNearbyActivitiesGeoapify,
+  findNearbyHalalGeoapify,
+  findNearbyMosquesGeoapify,
+  searchPlacesGeoapify,
+} from "./geoapify.js";
+
+/** Geoapify is used automatically when its key is configured. */
+export function getPlacesProvider(): "geoapify" | "google" {
+  return process.env.GEOAPIFY_API_KEY ? "geoapify" : "google";
+}
+
+function usesGeoapify() {
+  return getPlacesProvider() === "geoapify";
+}
+
 function getGooglePlacesApiKey() {
   return process.env.GOOGLE_PLACES_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY;
 }
@@ -34,6 +56,7 @@ export interface NearbyPlace {
   openingHours?: PlaceOpeningHours;
   category?: string;
   about: string;
+  distanceMeters?: number;
 }
 
 export interface PlaceSuggestion {
@@ -115,24 +138,35 @@ function buildPlaceSuggestion(prediction: any): PlaceSuggestion {
 }
 
 export async function searchPlaces(input: string): Promise<PlaceSuggestion[]> {
+  if (usesGeoapify()) {
+    return searchPlacesGeoapify(input);
+  }
+
   const key = getGooglePlacesApiKey();
   if (!key) throw new Error("Google Places API key is not configured");
 
-  const params = new URLSearchParams({ input, key });
-  const url = `${AUTOCOMPLETE_BASE_URL}?${params.toString()}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Failed to fetch place suggestions");
-  const data = await response.json();
+  const normalized = input.trim().toLowerCase();
+  return cached(
+    `places:autocomplete:${normalized}`,
+    CACHE_TTL_MS.autocomplete,
+    async () => {
+      const params = new URLSearchParams({ input: input.trim(), key });
+      const url = `${AUTOCOMPLETE_BASE_URL}?${params.toString()}`;
+      const response = await fetchWithTimeout(url);
+      if (!response.ok) throw new Error("Failed to fetch place suggestions");
+      const data = await response.json();
 
-  if (data.status !== "OK") {
-    if (data.status === "ZERO_RESULTS") return [];
-    const message = data.error_message
-      ? `${data.status}: ${data.error_message}`
-      : data.status;
-    throw new Error(`Google Places API error: ${message}`);
-  }
+      if (data.status !== "OK") {
+        if (data.status === "ZERO_RESULTS") return [];
+        const message = data.error_message
+          ? `${data.status}: ${data.error_message}`
+          : data.status;
+        throw new Error(`Google Places API error: ${message}`);
+      }
 
-  return (data.predictions || []).map(buildPlaceSuggestion);
+      return (data.predictions || []).map(buildPlaceSuggestion);
+    },
+  );
 }
 
 async function fetchNearbyPlaces(
@@ -146,28 +180,42 @@ async function fetchNearbyPlaces(
   const key = getGooglePlacesApiKey();
   if (!key) throw new Error("Google Places API key is not configured");
 
-  const params = new URLSearchParams({
-    location: `${latitude},${longitude}`,
-    radius: String(radius),
+  const cacheKey = [
+    "places:nearby",
     type,
-    key,
+    keyword ?? "",
+    category ?? "",
+    roundCoord(latitude),
+    roundCoord(longitude),
+    String(radius),
+  ].join(":");
+
+  return cached(cacheKey, CACHE_TTL_MS.places, async () => {
+    const params = new URLSearchParams({
+      location: `${latitude},${longitude}`,
+      radius: String(radius),
+      type,
+      key,
+    });
+    if (keyword) params.set("keyword", keyword);
+
+    const url = `${PLACES_BASE_URL}?${params.toString()}`;
+    const response = await fetchWithTimeout(url);
+    if (!response.ok) throw new Error("Failed to fetch nearby places");
+    const data = await response.json();
+
+    if (data.status !== "OK") {
+      if (data.status === "ZERO_RESULTS") return [];
+      const message = data.error_message
+        ? `${data.status}: ${data.error_message}`
+        : data.status;
+      throw new Error(`Google Places API error: ${message}`);
+    }
+
+    return (data.results || []).map((place: any) =>
+      buildPlaceResult(place, category),
+    );
   });
-  if (keyword) params.set("keyword", keyword);
-
-  const url = `${PLACES_BASE_URL}?${params.toString()}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Failed to fetch nearby places");
-  const data = await response.json();
-
-  if (data.status !== "OK") {
-    if (data.status === "ZERO_RESULTS") return [];
-    const message = data.error_message
-      ? `${data.status}: ${data.error_message}`
-      : data.status;
-    throw new Error(`Google Places API error: ${message}`);
-  }
-
-  return (data.results || []).map((place: any) => buildPlaceResult(place, category));
 }
 
 async function fetchPlaceOpeningHours(
@@ -176,25 +224,31 @@ async function fetchPlaceOpeningHours(
   const key = getGooglePlacesApiKey();
   if (!key) throw new Error("Google Places API key is not configured");
 
-  const params = new URLSearchParams({
-    place_id: placeId,
-    fields: "opening_hours",
-    key,
-  });
-  const url = `${PLACE_DETAILS_BASE_URL}?${params.toString()}`;
-  const response = await fetch(url);
-  if (!response.ok) throw new Error("Failed to fetch place opening hours");
-  const data = await response.json();
+  return cached(
+    `places:details:${placeId}`,
+    CACHE_TTL_MS.placeDetails,
+    async () => {
+      const params = new URLSearchParams({
+        place_id: placeId,
+        fields: "opening_hours",
+        key,
+      });
+      const url = `${PLACE_DETAILS_BASE_URL}?${params.toString()}`;
+      const response = await fetchWithTimeout(url);
+      if (!response.ok) throw new Error("Failed to fetch place opening hours");
+      const data = await response.json();
 
-  if (data.status !== "OK") {
-    if (data.status === "NOT_FOUND") return undefined;
-    const message = data.error_message
-      ? `${data.status}: ${data.error_message}`
-      : data.status;
-    throw new Error(`Google Places API error: ${message}`);
-  }
+      if (data.status !== "OK") {
+        if (data.status === "NOT_FOUND") return undefined;
+        const message = data.error_message
+          ? `${data.status}: ${data.error_message}`
+          : data.status;
+        throw new Error(`Google Places API error: ${message}`);
+      }
 
-  return parseOpeningHours(data.result?.opening_hours);
+      return parseOpeningHours(data.result?.opening_hours);
+    },
+  );
 }
 
 async function enrichPlaceWithOpeningHours(place: NearbyPlace): Promise<NearbyPlace> {
@@ -290,6 +344,10 @@ export async function findNearbyMosques(
   longitude: number,
   radius = 5000,
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyMosquesGeoapify(latitude, longitude, radius);
+  }
+
   const results = await fetchNearbyPlaces(
     latitude,
     longitude,
@@ -307,6 +365,10 @@ export async function findNearbyHalal(
   longitude: number,
   radius = 5000,
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyHalalGeoapify(latitude, longitude, radius);
+  }
+
   const results = await fetchNearbyPlaces(
     latitude,
     longitude,
@@ -334,6 +396,15 @@ export async function findNearbyActivities(
   radius = 5000,
   options: FindNearbyActivitiesOptions = {},
 ): Promise<NearbyPlace[]> {
+  if (usesGeoapify()) {
+    return findNearbyActivitiesGeoapify(
+      latitude,
+      longitude,
+      radius,
+      options,
+    );
+  }
+
   const standardSearches = options.extended
     ? [...BASE_ACTIVITY_SEARCHES, ...EXTENDED_ACTIVITY_SEARCHES]
     : [...BASE_ACTIVITY_SEARCHES];
