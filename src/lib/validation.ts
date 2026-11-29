@@ -231,6 +231,22 @@ export const updateGuestSuggestionSchema = z.object({
   status: z.enum(["OPEN", "RESOLVED"]),
 });
 
+export const addTripPhotoSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine((value) => /^https?:\/\//i.test(value), {
+      message: "Photo URL must start with http or https",
+    }),
+  key: z.string().trim().max(500).optional(),
+  caption: optionalText(300),
+});
+
+export const updateTripPhotoSchema = z.object({
+  caption: optionalText(300),
+});
+
 export const createExpenseSchema = z.object({
   title: requiredText(200, "Title"),
   amount: z.coerce.number().positive("Amount must be greater than 0").max(1_000_000_000),

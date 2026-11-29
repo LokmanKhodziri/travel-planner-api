@@ -77,6 +77,7 @@ model User {
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   placeVerifications      PlaceVerification[]
+  photos                  TripPhoto[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -164,6 +165,7 @@ model Trip {
   expenses    TripExpense[]
   budget      TripBudget?
   suggestions GuestSuggestion[]
+  photos      TripPhoto[]
   members     TripMember[]
 
   createAt DateTime  @default(now())
@@ -324,4 +326,23 @@ model EnrichmentJob {
   @@index([userId, createAt])
   @@index([tripId])
   @@index([finishedAt])
+}
+
+/// A photo shared on a trip. The file lives in Neon Object Storage; this row
+/// stores its public URL, storage key and caption.
+model TripPhoto {
+  id      String  @id @default(cuid())
+  trip    Trip    @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId  String
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId  String
+  url     String
+  key     String?
+  caption String?
+
+  createAt DateTime  @default(now())
+  updateAt DateTime? @updatedAt
+
+  @@index([tripId, createAt])
+  @@index([userId])
 }
