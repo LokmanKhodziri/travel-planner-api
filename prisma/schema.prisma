@@ -187,6 +187,7 @@ model ItineraryActivity {
   startTime   DateTime
   endTime     DateTime
   order       Int           @default(0)
+  version     Int           @default(0)
   trip        Trip          @relation(fields: [tripId], references: [id], onDelete: Cascade)
   tripId      String
   expenses    TripExpense[]

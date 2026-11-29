@@ -228,8 +228,17 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
       return;
     }
 
-    const activity = await prisma.itineraryActivity.update({
-      where: { id: activityId },
+    if (body.version !== undefined && body.version !== existing.version) {
+      res.status(409).json({
+        error:
+          "This activity changed since you loaded it. Refresh and try again.",
+        current: existing,
+      });
+      return;
+    }
+
+    const updateResult = await prisma.itineraryActivity.updateMany({
+      where: { id: activityId, version: existing.version },
       data: {
         title: body.title ?? existing.title,
         description:
@@ -241,7 +250,24 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
           body.longitude !== undefined ? body.longitude : existing.longitude,
         startTime: start,
         endTime: end,
+        version: { increment: 1 },
       },
+    });
+
+    if (updateResult.count === 0) {
+      const current = await prisma.itineraryActivity.findUnique({
+        where: { id: activityId },
+      });
+      res.status(409).json({
+        error:
+          "This activity changed since you loaded it. Refresh and try again.",
+        current,
+      });
+      return;
+    }
+
+    const activity = await prisma.itineraryActivity.findUniqueOrThrow({
+      where: { id: activityId },
     });
 
     const addressSource =

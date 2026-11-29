@@ -211,6 +211,7 @@ export const updateActivitySchema = z.object({
   longitude: optionalLongitude,
   startTime: optionalDate,
   endTime: optionalDate,
+  version: z.coerce.number().int().min(0).optional(),
 });
 
 export const createGuestSuggestionSchema = z.object({
