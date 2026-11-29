@@ -1,6 +1,8 @@
 import "dotenv/config";
 import "./instrument.js";
+import "./services/job-handlers.js";
 import app from "./app.js";
+import { startJobWorker, stopJobWorker } from "./services/jobs.js";
 
 const PORT = Number(process.env.PORT) || 4000;
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -42,7 +44,7 @@ if (NODE_ENV === "production") {
   }
 }
 
-app.listen(PORT, HOST, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(
     JSON.stringify({
       level: "info",
@@ -56,4 +58,15 @@ app.listen(PORT, HOST, () => {
         "dev",
     }),
   );
+  startJobWorker();
 });
+
+function shutdown(signal: string) {
+  console.log(JSON.stringify({ level: "info", message: "Shutting down", signal }));
+  stopJobWorker();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));

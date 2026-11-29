@@ -4,6 +4,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { placesLookupLimit } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
 import { getAccessibleTrip, resolveTripCoordinates } from "../lib/trip-utils.js";
+import { buildActivityRecommendations } from "../services/recommendations.js";
 import { getPrayerTimings } from "../services/aladhan.js";
 import {
   findNearbyActivities,
@@ -273,51 +274,14 @@ router.get("/activity-recommendations", placesLookupLimit, async (req: AuthReque
       ? query.exclude.split(",").map((id) => id.trim()).filter(Boolean)
       : [];
     const extended = query.extended === "true" || query.extended === "1";
-    const rows = await Promise.all(
-      trip.locations.slice(0, 5).map(async (location) => {
-        try {
-          const recommendations = await findNearbyActivities(
-            location.latitude,
-            location.longitude,
-            radius,
-            { excludeIds, extended },
-          );
 
-          return {
-            sourceLocation: {
-              id: location.id,
-              title: location.locationTitle,
-              latitude: location.latitude,
-              longitude: location.longitude,
-            },
-            recommendations,
-            error: null,
-          };
-        } catch (e) {
-          return {
-            sourceLocation: {
-              id: location.id,
-              title: location.locationTitle,
-              latitude: location.latitude,
-              longitude: location.longitude,
-            },
-            recommendations: [],
-            error: (e as Error).message,
-          };
-        }
+    res.json(
+      await buildActivityRecommendations(tripId, {
+        radius,
+        excludeIds,
+        extended,
       }),
     );
-
-    res.json({
-      radius,
-      source: `${getPlacesProvider() === "geoapify" ? "Geoapify" : "Google Places"} (cached)`,
-      attribution:
-        getPlacesProvider() === "geoapify"
-          ? "Powered by Geoapify · © OpenStreetMap contributors"
-          : undefined,
-      note: "Recommendations are based on your saved trip locations. Places already in your itinerary are hidden automatically.",
-      rows,
-    });
   } catch (e) {
     console.error(e);
     res.status(500).json({

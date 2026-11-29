@@ -356,6 +356,12 @@ export const recommendationsQuerySchema = z.object({
   extended: z.enum(["1", "true", "0", "false"]).optional(),
 });
 
+export const enqueueRecommendationsSchema = z.object({
+  radius: radiusQuery,
+  exclude: z.array(z.string().trim().max(200)).max(200).optional(),
+  extended: z.boolean().optional(),
+});
+
 export const travelTimesQuerySchema = z.object({
   date: z
     .string()

@@ -45,6 +45,17 @@ enum PlaceTrustVerdict {
   REPORTED
 }
 
+enum JobType {
+  ACTIVITY_RECOMMENDATIONS
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
 model User {
   id                      String                   @id @default(cuid())
   name                    String?
@@ -285,4 +296,30 @@ model PlaceVerification {
   @@unique([userId, placeKey])
   @@index([placeKey, verdict])
   @@index([placeType, createdAt])
+}
+
+/// Durable background work. The API process claims rows with
+/// FOR UPDATE SKIP LOCKED, so multiple instances can share the queue.
+model EnrichmentJob {
+  id          String    @id @default(cuid())
+  type        JobType
+  status      JobStatus @default(PENDING)
+  userId      String
+  tripId      String?
+  payload     Json
+  result      Json?
+  error       String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(3)
+  runAt       DateTime  @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  createAt DateTime  @default(now())
+  updateAt DateTime? @updatedAt
+
+  @@index([status, runAt])
+  @@index([userId, createAt])
+  @@index([tripId])
+  @@index([finishedAt])
 }

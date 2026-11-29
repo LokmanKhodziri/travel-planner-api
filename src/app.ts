@@ -27,6 +27,8 @@ import tripCoverRoutes from "./routes/trip-cover.js";
 import sharedRoutes from "./routes/shared.js";
 import adminRoutes from "./routes/admin.js";
 import memberRoutes from "./routes/members.js";
+import enrichmentRoutes from "./routes/enrichment.js";
+import jobRoutes from "./routes/jobs.js";
 
 const app = express();
 const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
@@ -83,6 +85,8 @@ app.use("/auth", authRoutes);
 app.use("/api/auth/me", meRoutes);
 app.use("/api/trips", tripsRoutes);
 app.use("/api/trips/:tripId/members", memberRoutes);
+app.use("/api/trips/:tripId/enrichment", enrichmentRoutes);
+app.use("/api/jobs", jobRoutes);
 app.use("/api/trips/:tripId", muslimFeaturesRoutes);
 app.use("/api/trips/:tripId/activities", activitiesRoutes);
 app.use("/api/trips/:tripId/expenses", expensesRoutes);
