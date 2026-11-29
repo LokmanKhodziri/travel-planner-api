@@ -365,6 +365,7 @@ router.delete("/", requireAuth, async (req: AuthRequest, res) => {
     }
 
     // Sessions, accounts, trips, suggestions, expenses and tokens cascade.
+    await prisma.enrichmentJob.deleteMany({ where: { userId: user.id } });
     await prisma.user.delete({ where: { id: user.id } });
     clearAuthCookies(res);
     res.json({ success: true });
