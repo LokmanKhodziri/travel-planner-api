@@ -4,6 +4,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
+import { buildTripCalendar } from "../lib/ics.js";
 import {
   EDIT_ROLES,
   MANAGE_ROLES,
@@ -277,6 +278,45 @@ router.put("/:id/travelers", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update travelers" });
+  }
+});
+
+// GET /api/trips/:id/calendar.ics – download the trip as a calendar file
+router.get("/:id/calendar.ics", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      include: {
+        activities: { orderBy: { startTime: "asc" } },
+      },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const slug =
+      trip.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60) || "trip";
+
+    res.setHeader("Content-Type", "text/calendar; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="musafir-${slug}.ics"`,
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.send(buildTripCalendar(trip, trip.activities));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to build the calendar" });
   }
 });
 
