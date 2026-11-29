@@ -4,7 +4,12 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
-import { tripMemberFilter } from "../lib/trip-access.js";
+import {
+  EDIT_ROLES,
+  MANAGE_ROLES,
+  READ_ROLES,
+  tripMemberFilter,
+} from "../lib/trip-access.js";
 import {
   addLocationSchema,
   createTripSchema,
@@ -23,9 +28,20 @@ router.get("/", async (req: AuthRequest, res) => {
   try {
     const trips = await prisma.trip.findMany({
       where: tripMemberFilter(req.user!.id),
+      include: {
+        members: {
+          where: { userId: req.user!.id },
+          select: { role: true },
+        },
+      },
       orderBy: { startDate: "desc" },
     });
-    res.json(trips);
+    res.json(
+      trips.map(({ members, ...trip }) => ({
+        ...trip,
+        role: members[0]?.role ?? null,
+      })),
+    );
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to fetch trips" });
@@ -123,7 +139,7 @@ router.get("/:id/suggestions", async (req: AuthRequest, res) => {
         id: req.params.id as string,
         ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
       },
       select: { id: true },
     });
@@ -158,7 +174,7 @@ router.patch(
           id: req.params.id as string,
           ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
         },
         select: { id: true },
       });
@@ -204,7 +220,7 @@ router.delete(
           id: req.params.id as string,
           ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
         },
         select: { id: true },
       });
@@ -243,7 +259,7 @@ router.put("/:id/travelers", async (req: AuthRequest, res) => {
         id: req.params.id as string,
         ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
       },
       select: { id: true },
     });
@@ -272,18 +288,27 @@ router.get("/:id", async (req: AuthRequest, res) => {
         id: req.params.id,
         ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
       },
       include: {
         locations: { orderBy: { order: "asc" } },
         activities: { orderBy: { startTime: "asc" } },
+        members: {
+          where: { userId: req.user!.id },
+          select: { role: true },
+        },
       },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
-    res.json(trip);
+    const { members, ...rest } = trip;
+    res.json({
+      ...rest,
+      role:
+        req.user!.role === "ADMIN" ? "OWNER" : (members[0]?.role ?? null),
+    });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to fetch trip" });
@@ -328,7 +353,7 @@ router.patch("/:id", async (req: AuthRequest, res) => {
         id: tripId,
         ...(req.user!.role === "ADMIN"
           ? {}
-          : tripMemberFilter(req.user!.id, ["OWNER"])),
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
       },
     });
     if (!trip) {
@@ -431,7 +456,7 @@ router.post("/:tripId/locations", async (req: AuthRequest, res) => {
     const hasCoords = latitude != null && longitude != null;
 
     const trip = await prisma.trip.findFirst({
-      where: { id: tripId, ...tripMemberFilter(req.user!.id, ["OWNER"]) },
+      where: { id: tripId, ...tripMemberFilter(req.user!.id, [...EDIT_ROLES]) },
       include: { locations: true },
     });
     if (!trip) {

@@ -8,23 +8,17 @@ import {
   parseBody,
   updateExpenseSchema,
 } from "../lib/validation.js";
-import { tripMemberFilter } from "../lib/trip-access.js";
+import { EDIT_ROLES, READ_ROLES, getTripForRole, tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
 router.use(requireAuth);
 
-async function getOwnedTrip(tripId: string, userId: string) {
-  return prisma.trip.findFirst({
-    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
-  });
-}
-
 // GET /api/trips/:tripId/expenses
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getTripForRole(tripId, req.user!.id, READ_ROLES);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
@@ -60,7 +54,7 @@ router.post("/", async (req: AuthRequest, res) => {
       splitBetween,
     } = body;
 
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getTripForRole(tripId, req.user!.id, EDIT_ROLES);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
@@ -106,7 +100,7 @@ router.patch("/:expenseId", async (req: AuthRequest, res) => {
     if (!body) return;
 
     const existing = await prisma.tripExpense.findFirst({
-      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, ["OWNER"]) },
+      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, [...EDIT_ROLES]) },
     });
     if (!existing) {
       res.status(404).json({ error: "Expense not found" });
@@ -159,7 +153,7 @@ router.delete("/:expenseId", async (req: AuthRequest, res) => {
     const expenseId = req.params.expenseId as string;
 
     const existing = await prisma.tripExpense.findFirst({
-      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, ["OWNER"]) },
+      where: { id: expenseId, tripId, trip: tripMemberFilter(req.user!.id, [...EDIT_ROLES]) },
     });
     if (!existing) {
       res.status(404).json({ error: "Expense not found" });

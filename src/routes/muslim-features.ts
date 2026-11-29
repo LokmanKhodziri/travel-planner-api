@@ -3,7 +3,7 @@ import { Router } from "express";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { placesLookupLimit } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
-import { getOwnedTrip, resolveTripCoordinates } from "../lib/trip-utils.js";
+import { getAccessibleTrip, resolveTripCoordinates } from "../lib/trip-utils.js";
 import { getPrayerTimings } from "../services/aladhan.js";
 import {
   findNearbyActivities,
@@ -34,7 +34,7 @@ function activityDateKey(activity: { startTime: Date }) {
 
 async function getTripCoordsOrError(req: AuthRequest, res: Response) {
   const tripId = req.params.tripId as string;
-  const trip = await getOwnedTrip(tripId, req.user!.id);
+  const trip = await getAccessibleTrip(tripId, req.user!.id);
   if (!trip) {
     res.status(404).json({ error: "Trip not found" });
     return null;
@@ -167,7 +167,7 @@ router.get("/nearby/route", placesLookupLimit, async (req: AuthRequest, res) => 
     const query = parseQuery(routeQuerySchema, req, res);
     if (!query) return;
 
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getAccessibleTrip(tripId, req.user!.id);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
@@ -252,7 +252,7 @@ router.get("/nearby/route", placesLookupLimit, async (req: AuthRequest, res) => 
 router.get("/activity-recommendations", placesLookupLimit, async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getAccessibleTrip(tripId, req.user!.id);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;

@@ -12,7 +12,7 @@ import {
   travelTimesQuerySchema,
   updateActivitySchema,
 } from "../lib/validation.js";
-import { tripMemberFilter } from "../lib/trip-access.js";
+import { EDIT_ROLES, tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
@@ -64,7 +64,7 @@ router.post("/", async (req: AuthRequest, res) => {
     } = body;
 
     const trip = await prisma.trip.findFirst({
-      where: { id: tripId, ...tripMemberFilter(req.user!.id, ["OWNER"]) },
+      where: { id: tripId, ...tripMemberFilter(req.user!.id, [...EDIT_ROLES]) },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -213,7 +213,7 @@ router.patch("/:activityId", async (req: AuthRequest, res) => {
       where: {
         id: activityId,
         tripId,
-        trip: tripMemberFilter(req.user!.id, ["OWNER"]),
+        trip: tripMemberFilter(req.user!.id, [...EDIT_ROLES]),
       },
     });
     if (!existing) {
@@ -274,7 +274,7 @@ router.delete("/:activityId", async (req: AuthRequest, res) => {
       where: {
         id: activityId,
         tripId,
-        trip: tripMemberFilter(req.user!.id, ["OWNER"]),
+        trip: tripMemberFilter(req.user!.id, [...EDIT_ROLES]),
       },
     });
     if (!activity) {
