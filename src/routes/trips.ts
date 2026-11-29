@@ -280,6 +280,48 @@ router.put("/:id/travelers", async (req: AuthRequest, res) => {
   }
 });
 
+// GET /api/trips/:id/shell – small trip payload for the first paint
+router.get("/:id/shell", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      include: {
+        locations: { orderBy: { order: "asc" } },
+        _count: {
+          select: { activities: true, expenses: true, suggestions: true },
+        },
+        members: {
+          where: { userId: req.user!.id },
+          select: { role: true },
+        },
+      },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const { members, _count, shareToken, ...rest } = trip;
+    const role =
+      req.user!.role === "ADMIN" ? "OWNER" : (members[0]?.role ?? null);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      ...rest,
+      role,
+      ...(role === "OWNER" ? { shareToken } : {}),
+      counts: _count,
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to fetch trip" });
+  }
+});
+
 // GET /api/trips/:id – single trip with locations
 router.get("/:id", async (req: AuthRequest, res) => {
   try {
@@ -303,11 +345,13 @@ router.get("/:id", async (req: AuthRequest, res) => {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
-    const { members, ...rest } = trip;
+    const { members, shareToken, ...rest } = trip;
+    const role =
+      req.user!.role === "ADMIN" ? "OWNER" : (members[0]?.role ?? null);
     res.json({
       ...rest,
-      role:
-        req.user!.role === "ADMIN" ? "OWNER" : (members[0]?.role ?? null),
+      role,
+      ...(role === "OWNER" ? { shareToken } : {}),
     });
   } catch (e) {
     console.error(e);
