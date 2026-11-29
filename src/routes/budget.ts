@@ -4,7 +4,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { serializeBudget } from "../lib/serializers.js";
 import { parseBody, saveBudgetSchema } from "../lib/validation.js";
-import { tripMemberFilter } from "../lib/trip-access.js";
+import { EDIT_ROLES, READ_ROLES, getTripForRole } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
 
@@ -34,16 +34,10 @@ function parseCategoryBudgets(value: unknown) {
   return Object.keys(budgets).length > 0 ? budgets : null;
 }
 
-async function getOwnedTrip(tripId: string, userId: string) {
-  return prisma.trip.findFirst({
-    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
-  });
-}
-
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getTripForRole(tripId, req.user!.id, READ_ROLES);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
@@ -65,7 +59,7 @@ router.put("/", async (req: AuthRequest, res) => {
     const body = parseBody(saveBudgetSchema, req, res);
     if (!body) return;
 
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getTripForRole(tripId, req.user!.id, EDIT_ROLES);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
@@ -106,7 +100,7 @@ router.put("/", async (req: AuthRequest, res) => {
 router.delete("/", async (req: AuthRequest, res) => {
   try {
     const tripId = req.params.tripId as string;
-    const trip = await getOwnedTrip(tripId, req.user!.id);
+    const trip = await getTripForRole(tripId, req.user!.id, EDIT_ROLES);
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;

@@ -162,6 +162,10 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `POST` | `/api/trips` | Create trip (`title`, `description`, `startDate`, `endDate`, optional `imageUrl`) |
 | `PATCH` | `/api/trips/:id` | Update trip title, description, dates or cover image |
 | `GET` | `/api/trips/:id/share` | Get the current view-only share token (owner/admin) |
+| `GET` | `/api/trips/:id/members` | List trip members and roles |
+| `POST` | `/api/trips/:id/members` | Owner adds an existing account by email (`role`: `EDITOR` or `VIEWER`) |
+| `PATCH` | `/api/trips/:id/members/:memberId` | Owner changes a member's role |
+| `DELETE` | `/api/trips/:id/members/:memberId` | Owner removes a member, or a member leaves |
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
