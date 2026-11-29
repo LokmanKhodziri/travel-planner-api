@@ -32,6 +32,7 @@ import {
   verificationUrl,
 } from "../services/email.js";
 import { clearAuthCookies, setAuthCookies } from "../lib/auth-cookies.js";
+import { buildOAuthRedirectUrl } from "../lib/oauth.js";
 import {
   forgotPasswordSchema,
   loginSchema,
@@ -125,8 +126,8 @@ async function issueEmailVerification(user: {
   return url;
 }
 
-function oauthRedirectUrl(): string {
-  return `${FRONTEND_URL}/auth/callback`;
+function oauthRedirectUrl(session?: AuthSession): string {
+  return buildOAuthRedirectUrl(FRONTEND_URL, session);
 }
 
 // Serialize user for session (used by Passport in OAuth flow only; we use JWT after)
@@ -234,6 +235,27 @@ router.post("/login", authAttemptLimit, async (req: Request, res: Response) => {
   }
 });
 
+// Finish an OAuth login by creating a session and handing it to the web app.
+// The API may be on a different origin, so the tokens also travel in the URL
+// fragment for the web callback to exchange for same-origin cookies.
+async function finishOAuthCallback(
+  req: Request & { user?: { id: string } },
+  res: Response,
+) {
+  if (!req.user?.id) {
+    res.redirect(`${FRONTEND_URL}/login?error=no-user`);
+    return;
+  }
+  try {
+    const session = await createAuthSession(req.user.id);
+    setAuthCookies(res, session);
+    res.redirect(oauthRedirectUrl(session));
+  } catch (e) {
+    console.error("OAuth callback failed:", e);
+    res.redirect(`${FRONTEND_URL}/login?error=session`);
+  }
+}
+
 // Google OAuth
 router.get(
   "/google",
@@ -247,15 +269,7 @@ router.get(
     session: false,
     failureRedirect: `${FRONTEND_URL}/login?error=google`,
   }),
-  async (req: Request & { user?: { id: string } }, res) => {
-    if (!req.user?.id) {
-      res.redirect(`${FRONTEND_URL}/login?error=no-user`);
-      return;
-    }
-    const session = await createAuthSession(req.user.id);
-    setAuthCookies(res, session);
-    res.redirect(oauthRedirectUrl());
-  },
+  finishOAuthCallback,
 );
 
 // GitHub OAuth
@@ -271,15 +285,7 @@ router.get(
     session: false,
     failureRedirect: `${FRONTEND_URL}/login?error=github`,
   }),
-  async (req: Request & { user?: { id: string } }, res) => {
-    if (!req.user?.id) {
-      res.redirect(`${FRONTEND_URL}/login?error=no-user`);
-      return;
-    }
-    const session = await createAuthSession(req.user.id);
-    setAuthCookies(res, session);
-    res.redirect(oauthRedirectUrl());
-  },
+  finishOAuthCallback,
 );
 
 // Rotate refresh token and issue a new access JWT
