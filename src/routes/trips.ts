@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { randomBytes } from "node:crypto";
+import { Prisma } from "@prisma/client";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
 import { buildTripCalendar } from "../lib/ics.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
+import { duplicateTripLimit } from "../middleware/rate-limit.js";
 import {
   EDIT_ROLES,
   MANAGE_ROLES,
@@ -15,6 +17,7 @@ import {
 import {
   addLocationSchema,
   createTripSchema,
+  duplicateTripSchema,
   parseBody,
   travelersSchema,
   updateGuestSuggestionSchema,
@@ -279,6 +282,100 @@ router.put("/:id/travelers", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update travelers" });
+  }
+});
+
+// POST /api/trips/:id/duplicate – copy a trip you can see into your account
+router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(duplicateTripSchema, req, res);
+    if (!body) return;
+
+    const source = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      include: {
+        locations: { orderBy: { order: "asc" } },
+        activities: { orderBy: { startTime: "asc" } },
+        budget: true,
+      },
+    });
+    if (!source) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const startDate = body.startDate ?? source.startDate;
+    const endDate = body.endDate ?? source.endDate;
+    if (endDate < startDate) {
+      res.status(400).json({ error: "End date cannot be before the start date" });
+      return;
+    }
+
+    const title = (body.title ?? `Copy of ${source.title}`).slice(0, 200);
+
+    const duplicate = await prisma.trip.create({
+      data: {
+        title,
+        description: source.description,
+        imageUrl: source.imageUrl,
+        imageCredit: source.imageCredit,
+        imageCreditUrl: source.imageCreditUrl,
+        startDate,
+        endDate,
+        destinationCity: source.destinationCity,
+        destinationLat: source.destinationLat,
+        destinationLng: source.destinationLng,
+        travelers: source.travelers,
+        userId: req.user!.id,
+        members: { create: { userId: req.user!.id, role: "OWNER" } },
+        locations: {
+          create: source.locations.map((location) => ({
+            locationTitle: location.locationTitle,
+            latitude: location.latitude,
+            longitude: location.longitude,
+            order: location.order,
+          })),
+        },
+        activities: {
+          create: source.activities.map((activity) => ({
+            title: activity.title,
+            description: activity.description,
+            address: activity.address,
+            latitude: activity.latitude,
+            longitude: activity.longitude,
+            startTime: activity.startTime,
+            endTime: activity.endTime,
+            order: activity.order,
+          })),
+        },
+        budget: source.budget
+          ? {
+              create: {
+                currency: source.budget.currency,
+                totalAmount: source.budget.totalAmount,
+                categoryBudgets:
+                  source.budget.categoryBudgets ?? Prisma.JsonNull,
+              },
+            }
+          : undefined,
+      },
+      include: {
+        _count: {
+          select: { locations: true, activities: true, expenses: true },
+        },
+      },
+    });
+
+    const { _count, ...rest } = duplicate;
+    res.status(201).json({ ...rest, role: "OWNER", counts: _count });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to duplicate the trip" });
   }
 });
 
