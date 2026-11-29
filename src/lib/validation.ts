@@ -197,6 +197,7 @@ export const createActivitySchema = z
     longitude: optionalLongitude,
     startTime: dateValue,
     endTime: dateValue,
+    clientId: z.string().trim().max(100).optional(),
   })
   .refine((activity) => activity.endTime > activity.startTime, {
     message: "End time must be after start time",
@@ -240,6 +241,7 @@ export const createExpenseSchema = z.object({
   activityId: z.string().trim().min(1).optional().nullable(),
   paidBy: optionalText(60),
   splitBetween: z.array(requiredText(60, "Traveler")).max(20).optional(),
+  clientId: z.string().trim().max(100).optional(),
 });
 
 export const updateExpenseSchema = z.object({
