@@ -15,6 +15,12 @@ enum UserRole {
   ADMIN
 }
 
+enum TripRole {
+  OWNER
+  EDITOR
+  VIEWER
+}
+
 enum ExpenseCategory {
   TRANSPORT
   ACCOMMODATION
@@ -56,6 +62,7 @@ model User {
   accounts                Account[]
   sessions                Session[]
   trip                    Trip[]
+  tripMemberships         TripMember[]
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   placeVerifications      PlaceVerification[]
@@ -98,14 +105,6 @@ model Session {
 
   @@index([userId])
   @@index([expires])
-}
-
-model VerificationToken {
-  identifier String
-  token      String
-  expires    DateTime
-
-  @@id([identifier, token])
 }
 
 model EmailVerificationToken {
@@ -154,11 +153,28 @@ model Trip {
   expenses    TripExpense[]
   budget      TripBudget?
   suggestions GuestSuggestion[]
+  members     TripMember[]
 
   createAt DateTime  @default(now())
   updateAt DateTime? @updatedAt
 
   @@index([userId])
+}
+
+model TripMember {
+  id     String   @id @default(cuid())
+  trip   Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+  role   TripRole @default(OWNER)
+
+  createAt DateTime  @default(now())
+  updateAt DateTime? @updatedAt
+
+  @@unique([tripId, userId])
+  @@index([userId])
+  @@index([tripId, role])
 }
 
 model ItineraryActivity {

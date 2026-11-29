@@ -4,6 +4,7 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 import {
   addLocationSchema,
   createTripSchema,
@@ -21,7 +22,7 @@ router.use(requireAuth);
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const trips = await prisma.trip.findMany({
-      where: { userId: req.user!.id },
+      where: tripMemberFilter(req.user!.id),
       orderBy: { startDate: "desc" },
     });
     res.json(trips);
@@ -37,7 +38,9 @@ router.get("/:id/share", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id as string,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       select: { shareToken: true },
     });
@@ -58,7 +61,9 @@ router.post("/:id/share", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id as string,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       select: { id: true, shareToken: true },
     });
@@ -88,7 +93,9 @@ router.delete("/:id/share", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id as string,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       select: { id: true },
     });
@@ -114,7 +121,9 @@ router.get("/:id/suggestions", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id as string,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       select: { id: true },
     });
@@ -147,7 +156,9 @@ router.patch(
       const trip = await prisma.trip.findFirst({
         where: {
           id: req.params.id as string,
-          ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+          ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
         },
         select: { id: true },
       });
@@ -191,7 +202,9 @@ router.delete(
       const trip = await prisma.trip.findFirst({
         where: {
           id: req.params.id as string,
-          ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+          ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
         },
         select: { id: true },
       });
@@ -228,7 +241,9 @@ router.put("/:id/travelers", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id as string,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       select: { id: true },
     });
@@ -255,7 +270,9 @@ router.get("/:id", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: req.params.id,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
       include: {
         locations: { orderBy: { order: "asc" } },
@@ -289,6 +306,7 @@ router.post("/", async (req: AuthRequest, res) => {
         startDate: body.startDate,
         endDate: body.endDate,
         userId: req.user!.id,
+        members: { create: { userId: req.user!.id, role: "OWNER" } },
       },
     });
     res.status(201).json(trip);
@@ -308,7 +326,9 @@ router.patch("/:id", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: tripId,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
     });
     if (!trip) {
@@ -356,7 +376,9 @@ router.delete("/:id", async (req: AuthRequest, res) => {
     const trip = await prisma.trip.findFirst({
       where: {
         id: tripId,
-        ...(req.user!.role === "ADMIN" ? {} : { userId: req.user!.id }),
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
     });
 
@@ -409,7 +431,7 @@ router.post("/:tripId/locations", async (req: AuthRequest, res) => {
     const hasCoords = latitude != null && longitude != null;
 
     const trip = await prisma.trip.findFirst({
-      where: { id: tripId, userId: req.user!.id },
+      where: { id: tripId, ...tripMemberFilter(req.user!.id, ["OWNER"]) },
       include: { locations: true },
     });
     if (!trip) {

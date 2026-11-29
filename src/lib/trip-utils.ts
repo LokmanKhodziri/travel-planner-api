@@ -1,5 +1,6 @@
 import { prisma } from "./prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
+import { tripMemberFilter } from "./trip-access.js";
 
 export interface TripCoordinates {
   latitude: number;
@@ -9,7 +10,7 @@ export interface TripCoordinates {
 
 export async function getOwnedTrip(tripId: string, userId: string) {
   return prisma.trip.findFirst({
-    where: { id: tripId, userId },
+    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
     include: {
       locations: { orderBy: { order: "asc" } },
       activities: { orderBy: { startTime: "asc" } },
@@ -149,7 +150,7 @@ export async function syncTripLocationsFromActivities(
   userId: string,
 ) {
   const trip = await prisma.trip.findFirst({
-    where: { id: tripId, userId },
+    where: { id: tripId, ...tripMemberFilter(userId, ["OWNER"]) },
     include: {
       locations: { orderBy: { order: "asc" } },
       activities: { orderBy: { startTime: "asc" } },

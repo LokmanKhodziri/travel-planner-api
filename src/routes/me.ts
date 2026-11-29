@@ -7,6 +7,7 @@ import {
 import { clearAuthCookies } from "../lib/auth-cookies.js";
 import { prisma } from "../lib/prisma.js";
 import { serializeBudget, serializeExpense } from "../lib/serializers.js";
+import { tripMemberFilter } from "../lib/trip-access.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
 import { hashRefreshToken } from "../services/tokens.js";
 import {
@@ -88,11 +89,13 @@ async function buildProfileResponse(userId: string) {
   const now = new Date();
   const [tripCount, activityCount, locationCount, upcomingTripCount] =
     await Promise.all([
-      prisma.trip.count({ where: { userId } }),
-      prisma.itineraryActivity.count({ where: { trip: { userId } } }),
-      prisma.location.count({ where: { trip: { userId } } }),
+      prisma.trip.count({ where: tripMemberFilter(userId) }),
+      prisma.itineraryActivity.count({
+        where: { trip: tripMemberFilter(userId) },
+      }),
+      prisma.location.count({ where: { trip: tripMemberFilter(userId) } }),
       prisma.trip.count({
-        where: { userId, endDate: { gte: now } },
+        where: { ...tripMemberFilter(userId), endDate: { gte: now } },
       }),
     ]);
 
@@ -144,7 +147,7 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
         },
       }),
       prisma.trip.findMany({
-        where: { userId: req.user!.id },
+        where: tripMemberFilter(req.user!.id),
         orderBy: { startDate: "asc" },
         include: {
           locations: { orderBy: { order: "asc" } },
