@@ -8,6 +8,7 @@ import { clearAuthCookies } from "../lib/auth-cookies.js";
 import { prisma } from "../lib/prisma.js";
 import { serializeBudget, serializeExpense } from "../lib/serializers.js";
 import { tripMemberFilter } from "../lib/trip-access.js";
+import { deleteStoredObjects } from "../services/object-storage.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
 import { hashRefreshToken } from "../services/tokens.js";
 import {
@@ -365,8 +366,15 @@ router.delete("/", requireAuth, async (req: AuthRequest, res) => {
     }
 
     // Sessions, accounts, trips, suggestions, expenses and tokens cascade.
+    const photos = await prisma.tripPhoto.findMany({
+      where: {
+        OR: [{ userId: user.id }, { trip: { userId: user.id } }],
+      },
+      select: { key: true },
+    });
     await prisma.enrichmentJob.deleteMany({ where: { userId: user.id } });
     await prisma.user.delete({ where: { id: user.id } });
+    void deleteStoredObjects(photos.map((photo) => photo.key));
     clearAuthCookies(res);
     res.json({ success: true });
   } catch (e) {

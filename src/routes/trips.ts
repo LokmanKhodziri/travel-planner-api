@@ -5,6 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
 import { buildTripCalendar } from "../lib/ics.js";
+import { deleteStoredObjects } from "../services/object-storage.js";
 import {
   EDIT_ROLES,
   MANAGE_ROLES,
@@ -489,6 +490,7 @@ router.delete("/:id", async (req: AuthRequest, res) => {
           ? {}
           : tripMemberFilter(req.user!.id, ["OWNER"])),
       },
+      include: { photos: { select: { key: true } } },
     });
 
     if (!trip) {
@@ -498,6 +500,7 @@ router.delete("/:id", async (req: AuthRequest, res) => {
 
     // Locations, activities, expenses, and budget cascade from Trip.
     await prisma.trip.delete({ where: { id: tripId } });
+    void deleteStoredObjects(trip.photos.map((photo) => photo.key));
 
     res.json({ success: true });
   } catch (e) {
