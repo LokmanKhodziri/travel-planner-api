@@ -30,6 +30,7 @@ import memberRoutes from "./routes/members.js";
 import enrichmentRoutes from "./routes/enrichment.js";
 import jobRoutes from "./routes/jobs.js";
 import photoRoutes from "./routes/photos.js";
+import importRoutes from "./routes/import.js";
 
 const app = express();
 const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
@@ -88,6 +89,7 @@ app.use("/api/trips", tripsRoutes);
 app.use("/api/trips/:tripId/members", memberRoutes);
 app.use("/api/trips/:tripId/enrichment", enrichmentRoutes);
 app.use("/api/trips/:tripId/photos", photoRoutes);
+app.use("/api/trips/:tripId/import", importRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/trips/:tripId", muslimFeaturesRoutes);
 app.use("/api/trips/:tripId/activities", activitiesRoutes);

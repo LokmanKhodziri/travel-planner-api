@@ -163,6 +163,8 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `GET` | `/api/trips` | List current user's trips |
 | `GET` | `/api/trips/:id` | Trip with locations and activities |
 | `POST` | `/api/trips/:id/duplicate` | Copy the plan and budget into your account (no expenses/photos) |
+| `GET` | `/api/trips/:id/calendar.ics` | Download the trip as an ICS calendar |
+| `POST` | `/api/trips/:id/import/calendar` | Import an `.ics` file into planner activities |
 | `POST` | `/api/trips` | Create trip (`title`, `description`, `startDate`, `endDate`, optional `imageUrl`) |
 | `PATCH` | `/api/trips/:id` | Update trip title, description, dates or cover image |
 | `GET` | `/api/trips/:id/share` | Get the current view-only share token (owner/admin) |
