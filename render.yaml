@@ -1,0 +1,55 @@
+services:
+  - type: web
+    name: musafir-go-api-dev
+    runtime: node
+    plan: free
+    branch: dev
+    autoDeploy: true
+    buildCommand: npm ci && npx prisma generate && npm run db:migrate && npm run build
+    startCommand: npm start
+    healthCheckPath: /health/ready
+    envVars:
+      - key: NODE_ENV
+        value: development
+      - key: APP_VERSION
+        value: development
+      - key: TRUST_PROXY
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: API_URL
+        value: https://musafir-go-api-dev.onrender.com
+      - key: FRONTEND_URL
+        value: https://musafirgo-dev.lokmankhodziri.com
+      - key: CORS_ORIGINS
+        value: https://musafirgo-dev.lokmankhodziri.com
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: Musafir-Go Dev <no-reply@lokmankhodziri.com>
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: NEON_OBJECT_STORAGE_BUCKET
+        value: uploads
+      - key: JOB_WORKER_ENABLED
+        value: "true"
+      - key: ADMIN_EMAILS
+        value: admin123@travel.com
