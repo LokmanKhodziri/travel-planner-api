@@ -20,6 +20,57 @@ const publicUserSelect = {
   createdAt: true,
 } as const;
 
+const followerTripSummarySelect = {
+  id: true,
+  title: true,
+  description: true,
+  imageUrl: true,
+  startDate: true,
+  endDate: true,
+  isDraft: true,
+  destinationCity: true,
+  createAt: true,
+  updateAt: true,
+  _count: { select: { locations: true, activities: true } },
+} as const;
+
+const followerTripDetailSelect = {
+  id: true,
+  title: true,
+  description: true,
+  imageUrl: true,
+  imageCredit: true,
+  imageCreditUrl: true,
+  startDate: true,
+  endDate: true,
+  isDraft: true,
+  destinationCity: true,
+  locations: {
+    orderBy: { order: "asc" },
+    select: {
+      id: true,
+      locationTitle: true,
+      latitude: true,
+      longitude: true,
+      order: true,
+    },
+  },
+  activities: {
+    orderBy: { startTime: "asc" },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      address: true,
+      latitude: true,
+      longitude: true,
+      startTime: true,
+      endTime: true,
+      order: true,
+    },
+  },
+} as const;
+
 type PublicUserRow = {
   id: string;
   username: string | null;
@@ -301,6 +352,132 @@ router.get("/:username/following", optionalAuth, async (req: AuthRequest, res) =
     res.status(500).json({ error: "Failed to load following" });
   }
 });
+
+// GET /api/users/:username/trips – plans the owner shared with followers.
+router.get("/:username/trips", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const user = await findPublicUser(
+      normalizeUsername(String(req.params.username ?? "")),
+    );
+    if (!user) {
+      res.status(404).json({ error: "Traveler not found" });
+      return;
+    }
+    if (
+      req.user!.id !== user.id &&
+      (await isBlockedBetween(req.user!.id, user.id))
+    ) {
+      res.status(404).json({ error: "Traveler not found" });
+      return;
+    }
+
+    const isSelf = req.user!.id === user.id;
+    const follows =
+      !isSelf &&
+      Boolean(
+        await prisma.follow.findUnique({
+          where: {
+            followerId_followingId: {
+              followerId: req.user!.id,
+              followingId: user.id,
+            },
+          },
+          select: { followerId: true },
+        }),
+      );
+
+    if (!isSelf && !follows) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        canView: false,
+        isFollowing: false,
+        isSelf: false,
+        trips: [],
+      });
+      return;
+    }
+
+    const trips = await prisma.trip.findMany({
+      where: { userId: user.id, visibility: "FOLLOWERS" },
+      orderBy: [{ startDate: "asc" }],
+      select: followerTripSummarySelect,
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+      canView: true,
+      isFollowing: follows,
+      isSelf,
+      trips: trips.map((trip) => ({
+        ...trip,
+        createAt: trip.createAt.toISOString(),
+        updateAt: trip.updateAt?.toISOString() ?? null,
+      })),
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load shared plans" });
+  }
+});
+
+// GET /api/users/:username/trips/:tripId – read-only follower itinerary.
+router.get(
+  "/:username/trips/:tripId",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (
+        req.user!.id !== user.id &&
+        (await isBlockedBetween(req.user!.id, user.id))
+      ) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      if (req.user!.id !== user.id) {
+        const follows = await prisma.follow.findUnique({
+          where: {
+            followerId_followingId: {
+              followerId: req.user!.id,
+              followingId: user.id,
+            },
+          },
+          select: { followerId: true },
+        });
+        if (!follows) {
+          res.status(404).json({ error: "Trip not found" });
+          return;
+        }
+      }
+
+      const trip = await prisma.trip.findFirst({
+        where: {
+          id: req.params.tripId as string,
+          userId: user.id,
+          visibility: "FOLLOWERS",
+        },
+        select: followerTripDetailSelect,
+      });
+      if (!trip) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      res.setHeader("Cache-Control", "no-store");
+      res.json(trip);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to load shared plan" });
+    }
+  },
+);
 
 // POST /api/users/:username/follow – one-way follow.
 router.post(

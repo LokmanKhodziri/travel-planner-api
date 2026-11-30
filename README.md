@@ -163,6 +163,8 @@ accept an optional access token so they can include the viewer's follow state.
 | `POST` | `/api/users/:username/block` | Block a traveler and remove follows/notifications in both directions |
 | `DELETE` | `/api/users/:username/block` | Unblock a traveler |
 | `POST` | `/api/users/:username/report` | Privately report a traveler (`reason`, optional `details`) |
+| `GET` | `/api/users/:username/trips` | Plans the owner shared with followers; requires a follow (self always allowed) |
+| `GET` | `/api/users/:username/trips/:tripId` | Read-only follower itinerary; excludes expenses, budgets and suggestions |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
@@ -215,6 +217,7 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
+| `PATCH` | `/api/trips/:id/visibility` | Owner shares the plan with followers (`PRIVATE` or `FOLLOWERS`) |
 | `GET` | `/api/trips/:id/suggestions` | Owner/admin suggestion inbox |
 | `PATCH` | `/api/trips/:id/suggestions/:suggestionId` | Resolve or reopen a suggestion |
 | `DELETE` | `/api/trips/:id/suggestions/:suggestionId` | Delete a suggestion |

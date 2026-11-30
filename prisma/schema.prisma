@@ -21,6 +21,11 @@ enum TripRole {
   VIEWER
 }
 
+enum TripVisibility {
+  PRIVATE
+  FOLLOWERS
+}
+
 enum ExpenseCategory {
   TRANSPORT
   ACCOMMODATION
@@ -262,6 +267,7 @@ model Trip {
   travelers       String[] @default([])
   localCurrency   String?
   isDraft         Boolean  @default(false)
+  visibility      TripVisibility @default(PRIVATE)
   shareToken      String?  @unique
   imageCredit     String?
   imageCreditUrl  String?

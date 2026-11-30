@@ -26,6 +26,7 @@ import {
   travelersSchema,
   updateGuestSuggestionSchema,
   updateTripSchema,
+  updateTripVisibilitySchema,
 } from "../lib/validation.js";
 
 const router = Router();
@@ -822,6 +823,38 @@ router.post("/:id/set-dates", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to set the trip dates" });
+  }
+});
+
+// PATCH /api/trips/:id/visibility – owner shares the plan with followers
+router.patch("/:id/visibility", async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(updateTripVisibilitySchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...MANAGE_ROLES])),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const updated = await prisma.trip.update({
+      where: { id: trip.id },
+      data: { visibility: body.visibility },
+      select: { id: true, visibility: true },
+    });
+    res.json(updated);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update trip visibility" });
   }
 });
 

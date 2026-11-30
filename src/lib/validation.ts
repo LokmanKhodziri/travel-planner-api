@@ -266,6 +266,10 @@ export const duplicateTripSchema = z.object({
   endDate: optionalDate,
 });
 
+export const updateTripVisibilitySchema = z.object({
+  visibility: z.enum(["PRIVATE", "FOLLOWERS"]),
+});
+
 export const addLocationSchema = z
   .object({
     address: optionalText(500),

@@ -11,6 +11,7 @@ import {
   reportUserSchema,
   updateProfileSchema,
   updateReportSchema,
+  updateTripVisibilitySchema,
 } from "../lib/validation.js";
 
 test("usernames are normalized and validated", () => {
@@ -135,6 +136,16 @@ test("admin report updates only accept open or resolved", () => {
   });
   assert.equal(
     updateReportSchema.safeParse({ status: "DELETED" }).success,
+    false,
+  );
+});
+
+test("trip visibility only accepts private or followers", () => {
+  assert.deepEqual(updateTripVisibilitySchema.parse({ visibility: "FOLLOWERS" }), {
+    visibility: "FOLLOWERS",
+  });
+  assert.equal(
+    updateTripVisibilitySchema.safeParse({ visibility: "PUBLIC" }).success,
     false,
   );
 });
