@@ -101,6 +101,17 @@ export const updateProfileSchema = z
       (value) => (value === "" ? null : value),
       z.string().trim().max(100).optional().nullable(),
     ),
+    preferredCurrency: z.preprocess(
+      (value) => (value === "" ? null : value),
+      z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z]{3}$/, "Use a 3-letter currency code")
+        .transform((value) => value.toUpperCase())
+        .optional()
+        .nullable(),
+    ),
+    autoConvertCurrency: z.boolean().optional(),
     prayerMethod: z.coerce.number().int().min(0).max(23).optional(),
     asrSchool: z.coerce.number().int().min(0).max(1).optional(),
     highLatitudeRule: z.preprocess(
