@@ -56,10 +56,31 @@ enum JobStatus {
   FAILED
 }
 
+enum NotificationType {
+  FOLLOW
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  type      NotificationType @default(FOLLOW)
+  recipient User             @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  actor     User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
+  actorId   String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([userId, actorId, type])
+  @@index([userId, readAt, createdAt])
+  @@index([actorId])
+}
+
 model User {
   id                      String                   @id @default(cuid())
   name                    String?
   username                String?                  @unique
+  discoverable            Boolean                  @default(true)
   email                   String                   @unique
   passwordHash            String?
   role                    UserRole                 @default(USER)
@@ -79,6 +100,8 @@ model User {
   tripMemberships         TripMember[]
   followers               Follow[]                 @relation("FollowTarget")
   following               Follow[]                 @relation("FollowSource")
+  notifications           Notification[]           @relation("NotificationRecipient")
+  notificationActions     Notification[]           @relation("NotificationActor")
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   placeVerifications      PlaceVerification[]

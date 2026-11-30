@@ -153,7 +153,7 @@ accept an optional access token so they can include the viewer's follow state.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/users/search?q=` | Signed-in search by username or display name (minimum 2 characters) |
+| `GET` | `/api/users/search?q=` | Signed-in search by username or display name (minimum 2 characters); only profiles with discovery enabled |
 | `GET` | `/api/users/:username` | Public profile, follower/following counts and viewer relationship |
 | `GET` | `/api/users/:username/followers` | Public follower list with viewer follow state |
 | `GET` | `/api/users/:username/following` | Public following list with viewer follow state |
@@ -161,7 +161,20 @@ accept an optional access token so they can include the viewer's follow state.
 | `DELETE` | `/api/users/:username/follow` | Unfollow a traveler |
 
 Existing accounts receive a generated username the next time they load their profile or
-sign in. Users can claim or change their handle from `PATCH /api/auth/me`.
+sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
+opt out of search with `discoverable: false`; direct profile links still work.
+
+### Notifications (`/api/notifications`) — auth required
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/notifications` | Latest 50 follow notifications plus the unread count |
+| `GET` | `/api/notifications/unread-count` | Lightweight unread count for the navbar badge |
+| `POST` | `/api/notifications/read` | Mark all notifications, or a list of `ids`, as read |
+
+Following creates one notification per follower (re-following an account does not
+duplicate it). Unfollowing removes the matching notification. Notifications cascade
+when either account is deleted.
 
 ## Health and observability
 

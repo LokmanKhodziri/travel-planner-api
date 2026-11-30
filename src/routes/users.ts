@@ -97,6 +97,7 @@ router.get("/search", requireAuth, userSearchLimit, async (req: AuthRequest, res
       where: {
         id: { not: req.user!.id },
         username: { not: null },
+        discoverable: true,
         OR: [
           { username: { contains: query.toLowerCase(), mode: "insensitive" } },
           { name: { contains: query, mode: "insensitive" } },
@@ -262,6 +263,27 @@ router.post(
         update: {},
       });
 
+      try {
+        await prisma.notification.upsert({
+          where: {
+            userId_actorId_type: {
+              userId: user.id,
+              actorId: req.user!.id,
+              type: "FOLLOW",
+            },
+          },
+          create: {
+            userId: user.id,
+            actorId: req.user!.id,
+            type: "FOLLOW",
+          },
+          update: {},
+        });
+      } catch (notificationError) {
+        // Notifications are best-effort; the follow itself must succeed.
+        console.error("Failed to create follow notification:", notificationError);
+      }
+
       const followers = await prisma.follow.count({
         where: { followingId: user.id },
       });
@@ -291,6 +313,18 @@ router.delete(
       await prisma.follow.deleteMany({
         where: { followerId: req.user!.id, followingId: user.id },
       });
+
+      try {
+        await prisma.notification.deleteMany({
+          where: {
+            userId: user.id,
+            actorId: req.user!.id,
+            type: "FOLLOW",
+          },
+        });
+      } catch (notificationError) {
+        console.error("Failed to remove follow notification:", notificationError);
+      }
 
       const followers = await prisma.follow.count({
         where: { followingId: user.id },
