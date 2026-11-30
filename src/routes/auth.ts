@@ -36,6 +36,7 @@ import {
 } from "../services/email.js";
 import { clearAuthCookies, setAuthCookies } from "../lib/auth-cookies.js";
 import { buildOAuthRedirectUrl } from "../lib/oauth.js";
+import { ensureUsername } from "../lib/username.js";
 import {
   forgotPasswordSchema,
   loginSchema,
@@ -187,8 +188,13 @@ router.post("/signup", authAttemptLimit, async (req: Request, res: Response) => 
 
     const session = await createAuthSession(user.id);
     setAuthCookies(res, session);
+    const username = await ensureUsername({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+    });
     res.status(201).json({
-      ...authResponse(session, user),
+      ...authResponse(session, { ...user, username }),
       emailVerificationSent: true,
       emailDeliveryConfigured: emailConfigured,
       ...(devVerificationUrl ? { devVerificationUrl } : {}),
@@ -222,11 +228,19 @@ router.post("/login", authAttemptLimit, async (req: Request, res: Response) => {
 
     const session = await createAuthSession(user.id);
     setAuthCookies(res, session);
+    const username =
+      user.username ??
+      (await ensureUsername({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+      }));
     res.json(
       authResponse(session, {
         id: user.id,
         email: user.email,
         name: user.name,
+        username,
         image: user.image,
         role: user.role,
         emailVerified: user.emailVerified?.toISOString() ?? null,
@@ -304,7 +318,14 @@ router.post("/refresh", authRefreshLimit, async (req: Request, res: Response) =>
       where: { refreshTokenHash: hashRefreshToken(refreshToken) },
       include: {
         user: {
-          select: { id: true, email: true, name: true, image: true, role: true },
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            username: true,
+            image: true,
+            role: true,
+          },
         },
       },
     });

@@ -142,9 +142,26 @@ Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The API
 |--------|------|-------------|
 | `GET` | `/api/auth/me` | Current user profile + trip stats |
 | `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, expenses, suggestions and trust votes |
-| `PATCH` | `/api/auth/me` | Update `name`, `homeCity`, `timezone`, `image` |
+| `PATCH` | `/api/auth/me` | Update `name`, `username`, `homeCity`, `timezone`, `image` |
 | `POST` | `/api/auth/me/password` | Change password (verifies current password; revokes other devices) |
 | `DELETE` | `/api/auth/me` | Permanently delete the account; password + `confirm: "DELETE"` required for password accounts |
+
+### Travelers (`/api/users`)
+
+Usernames are public; emails are never returned by these endpoints. Public routes also
+accept an optional access token so they can include the viewer's follow state.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/users/search?q=` | Signed-in search by username or display name (minimum 2 characters) |
+| `GET` | `/api/users/:username` | Public profile, follower/following counts and viewer relationship |
+| `GET` | `/api/users/:username/followers` | Public follower list with viewer follow state |
+| `GET` | `/api/users/:username/following` | Public following list with viewer follow state |
+| `POST` | `/api/users/:username/follow` | Follow a traveler (one-way; mutual follows are friends) |
+| `DELETE` | `/api/users/:username/follow` | Unfollow a traveler |
+
+Existing accounts receive a generated username the next time they load their profile or
+sign in. Users can claim or change their handle from `PATCH /api/auth/me`.
 
 ## Health and observability
 
@@ -156,7 +173,9 @@ Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The API
 
 Every response includes `X-Request-Id`. Requests with status >= 400 or duration >= 1.5s are logged as JSON with the request ID, method, path, status and duration. Query strings and bodies are not logged.
 
-## API reference### Trips (`/api/trips`) — auth required
+## API reference
+
+### Trips (`/api/trips`) — auth required
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -169,7 +188,7 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `PATCH` | `/api/trips/:id` | Update trip title, description, dates or cover image |
 | `GET` | `/api/trips/:id/share` | Get the current view-only share token (owner/admin) |
 | `GET` | `/api/trips/:id/members` | List trip members and roles |
-| `POST` | `/api/trips/:id/members` | Owner adds an existing account by email (`role`: `EDITOR` or `VIEWER`) |
+| `POST` | `/api/trips/:id/members` | Owner adds an existing account by email or username (`role`: `EDITOR` or `VIEWER`) |
 | `PATCH` | `/api/trips/:id/members/:memberId` | Owner changes a member's role |
 | `DELETE` | `/api/trips/:id/members/:memberId` | Owner removes a member, or a member leaves |
 | `GET` | `/api/trips/:id/photos` | Paginated trip photo gallery |

@@ -59,6 +59,7 @@ enum JobStatus {
 model User {
   id                      String                   @id @default(cuid())
   name                    String?
+  username                String?                  @unique
   email                   String                   @unique
   passwordHash            String?
   role                    UserRole                 @default(USER)
@@ -76,6 +77,8 @@ model User {
   sessions                Session[]
   trip                    Trip[]
   tripMemberships         TripMember[]
+  followers               Follow[]                 @relation("FollowTarget")
+  following               Follow[]                 @relation("FollowSource")
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   placeVerifications      PlaceVerification[]
@@ -89,6 +92,18 @@ model User {
 enum FeedbackStatus {
   OPEN
   RESOLVED
+}
+
+/// One-way follow graph. A mutual pair is treated as friends in the UI.
+model Follow {
+  follower    User     @relation("FollowSource", fields: [followerId], references: [id], onDelete: Cascade)
+  followerId  String
+  following   User     @relation("FollowTarget", fields: [followingId], references: [id], onDelete: Cascade)
+  followingId String
+  createdAt   DateTime @default(now())
+
+  @@id([followerId, followingId])
+  @@index([followingId])
 }
 
 /// In-app beta feedback. Cascades with the account so deletion removes it.

@@ -11,6 +11,7 @@ import { tripMemberFilter } from "../lib/trip-access.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
 import { hashRefreshToken } from "../services/tokens.js";
+import { ensureUsername } from "../lib/username.js";
 import {
   changePasswordSchema,
   deleteAccountSchema,
@@ -24,6 +25,7 @@ const userSelect = {
   id: true,
   email: true,
   name: true,
+  username: true,
   image: true,
   homeCity: true,
   timezone: true,
@@ -52,6 +54,7 @@ function serializeUser(
     id: string;
     email: string;
     name: string | null;
+    username: string | null;
     image: string | null;
     homeCity: string | null;
     timezone: string | null;
@@ -70,6 +73,7 @@ function serializeUser(
     id: user.id,
     email: user.email,
     name: user.name,
+    username: user.username,
     image: user.image,
     homeCity: user.homeCity,
     timezone: user.timezone,
@@ -92,6 +96,15 @@ async function buildProfileResponse(userId: string) {
   });
 
   if (!user) return null;
+
+  if (!user.username) {
+    const username = await ensureUsername({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+    });
+    if (username) user.username = username;
+  }
 
   const now = new Date();
   const [tripCount, activityCount, locationCount, upcomingTripCount] =
@@ -142,6 +155,7 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           id: true,
           email: true,
           name: true,
+          username: true,
           image: true,
           homeCity: true,
           timezone: true,
@@ -210,6 +224,7 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
     const data: {
       name?: string;
+      username?: string;
       homeCity?: string | null;
       timezone?: string | null;
       preferredCurrency?: string | null;
@@ -221,6 +236,18 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
     } = {};
 
     if (body.name !== undefined) data.name = body.name;
+
+    if (body.username !== undefined) {
+      const taken = await prisma.user.findUnique({
+        where: { username: body.username },
+        select: { id: true },
+      });
+      if (taken && taken.id !== req.user!.id) {
+        res.status(409).json({ error: "That username is already taken" });
+        return;
+      }
+      data.username = body.username;
+    }
 
     if (body.homeCity !== undefined) {
       data.homeCity = body.homeCity?.trim() || null;
@@ -269,10 +296,19 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    await prisma.user.update({
-      where: { id: req.user!.id },
-      data,
-    });
+    try {
+      await prisma.user.update({
+        where: { id: req.user!.id },
+        data,
+      });
+    } catch (e) {
+      // A second tab can claim the handle between the check above and the write.
+      if ((e as { code?: string }).code === "P2002") {
+        res.status(409).json({ error: "That username is already taken" });
+        return;
+      }
+      throw e;
+    }
 
     const profile = await buildProfileResponse(req.user!.id);
     if (!profile) {

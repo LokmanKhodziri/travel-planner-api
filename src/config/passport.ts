@@ -3,6 +3,7 @@ import { Strategy as GoogleStrategy } from "passport-google-oauth20";
 import { Strategy as FacebookStrategy } from "passport-facebook";
 import { prisma } from "../lib/prisma.js";
 import { normalizeEmail, roleForEmail } from "../lib/roles.js";
+import { ensureUsername } from "../lib/username.js";
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID ?? "";
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET ?? "";
@@ -54,6 +55,14 @@ async function upsertOAuthUser(input: {
         data: { emailVerified: new Date() },
       });
     }
+  }
+
+  if (!user.username) {
+    await ensureUsername({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+    });
   }
 
   return user;
