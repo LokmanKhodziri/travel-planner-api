@@ -60,7 +60,12 @@ export const SHARED_TRIP_MAX_PER_MINUTE = 120;
 export const SHARED_SUGGESTION_MAX_PER_10_MINUTES = 5;
 export const PLACE_VERIFICATION_MAX_PER_MINUTE = 30;
 export const UPLOAD_MAX_PER_MINUTE = 20;
-export const AUTH_ATTEMPT_MAX_PER_MINUTE = 10;
+export const AUTH_ATTEMPT_MAX_PER_MINUTE = (() => {
+  const configured = Number(process.env.AUTH_ATTEMPT_MAX_PER_MINUTE);
+  return Number.isFinite(configured) && configured > 0
+    ? Math.floor(configured)
+    : 10;
+})();
 export const AUTH_REFRESH_MAX_PER_MINUTE = 120;
 
 /** Nearby, recommendations, travel times — these can fan out to Google. */

@@ -20,6 +20,17 @@ const dateValue = z.preprocess(
 
 const optionalDate = dateValue.optional();
 
+const optionalCurrencyCode = z.preprocess(
+  (value) => (value === "" ? null : value),
+  z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/, "Use a 3-letter currency code")
+    .transform((value) => value.toUpperCase())
+    .optional()
+    .nullable(),
+);
+
 function coordinate(min: number, max: number, label: string) {
   return z.preprocess(
     (value) => {
@@ -146,6 +157,7 @@ export const createTripSchema = z
     imageUrl: z.string().trim().max(2048).optional().nullable(),
     imageCredit: z.string().trim().max(200).optional().nullable(),
     imageCreditUrl: z.string().trim().max(2048).optional().nullable(),
+    localCurrency: optionalCurrencyCode,
     startDate: dateValue,
     endDate: dateValue,
   })
@@ -161,6 +173,7 @@ export const updateTripSchema = z
     imageUrl: z.string().trim().max(2048).nullable().optional(),
     imageCredit: z.string().trim().max(200).nullable().optional(),
     imageCreditUrl: z.string().trim().max(2048).nullable().optional(),
+    localCurrency: optionalCurrencyCode,
     startDate: dateValue.optional(),
     endDate: dateValue.optional(),
   })
