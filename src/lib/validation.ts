@@ -495,3 +495,12 @@ export const addTripMemberSchema = z.object({
 export const updateTripMemberSchema = z.object({
   role: tripMemberRoleSchema,
 });
+
+export const feedbackSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(10, "Tell us a little more (at least 10 characters)")
+    .max(4000, "Feedback is too long"),
+  page: z.string().trim().max(500).optional(),
+});
