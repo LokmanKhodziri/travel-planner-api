@@ -14,7 +14,10 @@ import {
 } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { roleForEmail } from "../lib/roles.js";
-import { githubOAuthEnabled, googleOAuthEnabled } from "../config/passport.js";
+import {
+  facebookOAuthEnabled,
+  googleOAuthEnabled,
+} from "../config/passport.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
 import {
   EMAIL_VERIFICATION_TTL_MS,
@@ -272,18 +275,18 @@ router.get(
   finishOAuthCallback,
 );
 
-// GitHub OAuth
+// Facebook OAuth
 router.get(
-  "/github",
-  requireProvider(githubOAuthEnabled, "GitHub"),
-  passport.authenticate("github", { scope: ["user:email"] }),
+  "/facebook",
+  requireProvider(facebookOAuthEnabled, "Facebook"),
+  passport.authenticate("facebook", { scope: ["email", "public_profile"] }),
 );
 
 router.get(
-  "/github/callback",
-  passport.authenticate("github", {
+  "/facebook/callback",
+  passport.authenticate("facebook", {
     session: false,
-    failureRedirect: `${FRONTEND_URL}/login?error=github`,
+    failureRedirect: `${FRONTEND_URL}/login?error=facebook`,
   }),
   finishOAuthCallback,
 );
@@ -550,7 +553,16 @@ router.post("/reset-password", authAttemptLimit, async (req: Request, res) => {
   }
 });
 
-// Dev helper: exact OAuth callback URLs to register in Google/GitHub consoles
+// Public: which social providers are configured. Used to avoid dead buttons.
+router.get("/providers", (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({
+    google: googleOAuthEnabled,
+    facebook: facebookOAuthEnabled,
+  });
+});
+
+// Dev helper: exact OAuth callback URLs to register in Google/Facebook consoles
 router.get("/setup", (_, res) => {
   const apiUrl = process.env.API_URL ?? "http://localhost:4000";
   res.json({
@@ -561,10 +573,10 @@ router.get("/setup", (_, res) => {
       registerRedirectUri: `${apiUrl}/auth/google/callback`,
       startLoginUrl: `${apiUrl}/auth/google`,
     },
-    github: {
-      enabled: githubOAuthEnabled,
-      registerCallbackUrl: `${apiUrl}/auth/github/callback`,
-      startLoginUrl: `${apiUrl}/auth/github`,
+    facebook: {
+      enabled: facebookOAuthEnabled,
+      registerCallbackUrl: `${apiUrl}/auth/facebook/callback`,
+      startLoginUrl: `${apiUrl}/auth/facebook`,
     },
     note: "Register the redirect/callback URLs exactly as shown (no trailing slash). Restart API after changing .env.",
   });

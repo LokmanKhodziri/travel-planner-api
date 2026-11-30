@@ -281,7 +281,7 @@ router.get("/settings", async (_req, res) => {
     frontendUrl: process.env.FRONTEND_URL ?? "http://localhost:3000",
     oauth: {
       googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
-      githubConfigured: Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET),
+      facebookConfigured: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
     },
     integrations: {
       googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),
