@@ -309,7 +309,7 @@ router.post("/password", requireAuth, async (req: AuthRequest, res) => {
     if (!user?.passwordHash) {
       res.status(400).json({
         error:
-          "This account uses Google or GitHub sign-in and does not have a password.",
+          "This account uses Google or Facebook sign-in and does not have a password.",
       });
       return;
     }
