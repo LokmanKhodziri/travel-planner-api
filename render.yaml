@@ -19,8 +19,6 @@ services:
         value: "true"
       - key: DATABASE_URL
         sync: false
-      - key: DATABASE_URL_UNPOOLED
-        sync: false
       - key: DATABASE_POOL_MAX
         value: "5"
       - key: JWT_SECRET
