@@ -32,6 +32,7 @@ import jobRoutes from "./routes/jobs.js";
 import photoRoutes from "./routes/photos.js";
 import importRoutes from "./routes/import.js";
 import feedbackRoutes from "./routes/feedback.js";
+import dateOptionRoutes from "./routes/date-options.js";
 
 const app = express();
 const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
@@ -86,6 +87,7 @@ app.use("/auth", authRoutes);
 
 // API
 app.use("/api/auth/me", meRoutes);
+app.use("/api/trips/:tripId/date-options", dateOptionRoutes);
 app.use("/api/trips", tripsRoutes);
 app.use("/api/trips/:tripId/members", memberRoutes);
 app.use("/api/trips/:tripId/enrichment", enrichmentRoutes);
