@@ -161,3 +161,11 @@ export const bookingImportLimit = rateLimit({
   windowMs: 60_000,
   max: BOOKING_IMPORT_MAX_PER_MINUTE,
 });
+
+/** Creating the sample trip is a small onboarding action. */
+export const DEMO_TRIP_MAX_PER_MINUTE = 5;
+export const demoTripLimit = rateLimit({
+  name: "demo-trip",
+  windowMs: 60_000,
+  max: DEMO_TRIP_MAX_PER_MINUTE,
+});
