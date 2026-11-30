@@ -140,3 +140,11 @@ export const duplicateTripLimit = rateLimit({
   windowMs: 60_000,
   max: DUPLICATE_TRIP_MAX_PER_MINUTE,
 });
+
+/** Calendar imports create many activities at once. */
+export const CALENDAR_IMPORT_MAX_PER_MINUTE = 10;
+export const calendarImportLimit = rateLimit({
+  name: "calendar-import",
+  windowMs: 60_000,
+  max: CALENDAR_IMPORT_MAX_PER_MINUTE,
+});
