@@ -156,6 +156,7 @@ model Trip {
   destinationLat  Float?
   destinationLng  Float?
   travelers       String[] @default([])
+  localCurrency   String?
   shareToken      String?  @unique
   imageCredit     String?
   imageCreditUrl  String?
