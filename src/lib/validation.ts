@@ -158,6 +158,57 @@ export const createTripSchema = z
     imageCredit: z.string().trim().max(200).optional().nullable(),
     imageCreditUrl: z.string().trim().max(2048).optional().nullable(),
     localCurrency: optionalCurrencyCode,
+    startDate: dateValue.optional(),
+    endDate: dateValue.optional(),
+    isDraft: z.boolean().optional(),
+    draftDays: z
+      .number()
+      .int("Trip length must be a whole number of days")
+      .min(1, "Plan at least one day")
+      .max(60, "Draft trips can be up to 60 days")
+      .optional(),
+  })
+  .superRefine((trip, ctx) => {
+    if (trip.isDraft === true) {
+      if (trip.draftDays == null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["draftDays"],
+          message: "Choose how many days to plan",
+        });
+      }
+      return;
+    }
+
+    if (!trip.startDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["startDate"],
+        message: "Start date is required",
+      });
+    }
+    if (!trip.endDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["endDate"],
+        message: "End date is required",
+      });
+    }
+    if (
+      trip.startDate &&
+      trip.endDate &&
+      trip.endDate < trip.startDate
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["endDate"],
+        message: "End date cannot be before the start date",
+      });
+    }
+  });
+
+export const setTripDatesSchema = z
+  .object({
     startDate: dateValue,
     endDate: dateValue,
   })

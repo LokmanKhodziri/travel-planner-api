@@ -39,6 +39,7 @@ router.get("/trips/:token", sharedTripLimit, async (req, res) => {
         imageCreditUrl: true,
         startDate: true,
         endDate: true,
+        isDraft: true,
         destinationCity: true,
         locations: {
           orderBy: { order: "asc" },
