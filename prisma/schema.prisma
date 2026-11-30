@@ -67,6 +67,8 @@ model User {
   image                   String?
   homeCity                String?
   timezone                String?
+  preferredCurrency       String?
+  autoConvertCurrency     Boolean                  @default(false)
   prayerMethod            Int                      @default(2)
   asrSchool               Int                      @default(0)
   highLatitudeRule        Int?
