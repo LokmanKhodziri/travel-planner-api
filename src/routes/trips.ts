@@ -365,6 +365,10 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
             label: option.label,
             startDate: option.startDate,
             endDate: option.endDate,
+            targetFare: option.targetFare,
+            currency: option.currency,
+            airline: option.airline,
+            note: option.note,
           })),
         },
         budget: source.budget

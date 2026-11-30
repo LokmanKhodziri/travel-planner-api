@@ -91,3 +91,30 @@ test("a date option requires a label", () => {
   });
   assert.equal(result.success, false);
 });
+
+test("a date option accepts a price watch", () => {
+  const result = dateOptionSchema.safeParse({
+    label: "March school holidays",
+    startDate: "2027-03-10",
+    endDate: "2027-03-12",
+    targetFare: 1200,
+    currency: "myr",
+    airline: "AirAsia KUL-KIX",
+    note: "Direct, red-eye",
+  });
+  assert.equal(result.success, true);
+  if (result.success) {
+    assert.equal(result.data.targetFare, 1200);
+    assert.equal(result.data.currency, "MYR");
+  }
+});
+
+test("a date option rejects a negative target fare", () => {
+  const result = dateOptionSchema.safeParse({
+    label: "March school holidays",
+    startDate: "2027-03-10",
+    endDate: "2027-03-12",
+    targetFare: -1,
+  });
+  assert.equal(result.success, false);
+});
