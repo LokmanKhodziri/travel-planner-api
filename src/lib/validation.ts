@@ -555,3 +555,14 @@ export const feedbackSchema = z.object({
     .max(4000, "Feedback is too long"),
   page: z.string().trim().max(500).optional(),
 });
+
+export const dateOptionSchema = z
+  .object({
+    label: requiredText(120, "Label"),
+    startDate: dateValue,
+    endDate: dateValue,
+  })
+  .refine((option) => option.endDate >= option.startDate, {
+    message: "End date cannot be before the start date",
+    path: ["endDate"],
+  });
