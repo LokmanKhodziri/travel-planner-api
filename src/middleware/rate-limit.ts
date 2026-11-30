@@ -193,3 +193,19 @@ export const followLimit = rateLimit({
   windowMs: 60_000,
   max: FOLLOW_MAX_PER_MINUTE,
 });
+
+/** Blocking is a privacy action; keep it bounded like follows. */
+export const BLOCK_MAX_PER_MINUTE = 60;
+export const blockLimit = rateLimit({
+  name: "block",
+  windowMs: 60_000,
+  max: BLOCK_MAX_PER_MINUTE,
+});
+
+/** Reports are deliberate; one user cannot flood the moderation inbox. */
+export const REPORT_MAX_PER_10_MINUTES = 5;
+export const reportLimit = rateLimit({
+  name: "report",
+  windowMs: 10 * 60_000,
+  max: REPORT_MAX_PER_10_MINUTES,
+});

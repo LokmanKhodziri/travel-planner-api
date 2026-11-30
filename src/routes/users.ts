@@ -4,9 +4,10 @@ import {
   requireAuth,
   type AuthRequest,
 } from "../middleware/auth.js";
-import { followLimit, userSearchLimit } from "../middleware/rate-limit.js";
+import { followLimit, blockLimit, reportLimit, userSearchLimit } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
 import { normalizeUsername } from "../lib/username.js";
+import { parseBody, reportUserSchema } from "../lib/validation.js";
 
 const router = Router();
 
@@ -84,6 +85,36 @@ async function findPublicUser(username: string) {
   });
 }
 
+/** All accounts hidden from this viewer, in either block direction. */
+async function blockedUserIds(viewerId: string) {
+  const [made, received] = await Promise.all([
+    prisma.block.findMany({
+      where: { blockerId: viewerId },
+      select: { blockedId: true },
+    }),
+    prisma.block.findMany({
+      where: { blockedId: viewerId },
+      select: { blockerId: true },
+    }),
+  ]);
+  return new Set([
+    ...made.map((row) => row.blockedId),
+    ...received.map((row) => row.blockerId),
+  ]);
+}
+
+async function isBlockedBetween(leftId: string, rightId: string) {
+  const count = await prisma.block.count({
+    where: {
+      OR: [
+        { blockerId: leftId, blockedId: rightId },
+        { blockerId: rightId, blockedId: leftId },
+      ],
+    },
+  });
+  return count > 0;
+}
+
 // GET /api/users/search?q=... – signed-in discovery by username or name.
 router.get("/search", requireAuth, userSearchLimit, async (req: AuthRequest, res) => {
   try {
@@ -95,7 +126,7 @@ router.get("/search", requireAuth, userSearchLimit, async (req: AuthRequest, res
 
     const users = await prisma.user.findMany({
       where: {
-        id: { not: req.user!.id },
+        id: { notIn: [req.user!.id, ...(await blockedUserIds(req.user!.id))] },
         username: { not: null },
         discoverable: true,
         OR: [
@@ -119,6 +150,30 @@ router.get("/search", requireAuth, userSearchLimit, async (req: AuthRequest, res
   }
 });
 
+// GET /api/users/blocks – accounts this viewer has blocked.
+router.get("/blocks", requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const rows = await prisma.block.findMany({
+      where: { blockerId: req.user!.id },
+      orderBy: { createdAt: "desc" },
+      select: {
+        createdAt: true,
+        blocked: { select: publicUserSelect },
+      },
+    });
+
+    res.json(
+      rows.map((row) => ({
+        ...serializeUser(row.blocked),
+        blockedAt: row.createdAt.toISOString(),
+      })),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load blocked travelers" });
+  }
+});
+
 // GET /api/users/:username – public profile, optionally enriched for viewers.
 router.get("/:username", optionalAuth, async (req: AuthRequest, res) => {
   try {
@@ -126,6 +181,15 @@ router.get("/:username", optionalAuth, async (req: AuthRequest, res) => {
       normalizeUsername(String(req.params.username ?? "")),
     );
     if (!user) {
+      res.status(404).json({ error: "Traveler not found" });
+      return;
+    }
+
+    if (
+      req.user &&
+      req.user.id !== user.id &&
+      (await isBlockedBetween(req.user.id, user.id))
+    ) {
       res.status(404).json({ error: "Traveler not found" });
       return;
     }
@@ -208,8 +272,13 @@ async function listRelations(
           })
         ).map((row) => row.following);
 
+  const blocked = req.user
+    ? await blockedUserIds(req.user.id)
+    : new Set<string>();
+  const visible = people.filter((person) => !blocked.has(person.id));
+
   res.json(
-    await withFollowState(people.map(serializeUser), req.user?.id),
+    await withFollowState(visible.map(serializeUser), req.user?.id),
   );
 }
 
@@ -249,6 +318,10 @@ router.post(
       }
       if (user.id === req.user!.id) {
         res.status(400).json({ error: "You cannot follow yourself" });
+        return;
+      }
+      if (await isBlockedBetween(req.user!.id, user.id)) {
+        res.status(403).json({ error: "You cannot follow this traveler" });
         return;
       }
 
@@ -333,6 +406,138 @@ router.delete(
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to unfollow traveler" });
+    }
+  },
+);
+
+// POST /api/users/:username/block – hide each other from social features.
+router.post(
+  "/:username/block",
+  requireAuth,
+  blockLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (user.id === req.user!.id) {
+        res.status(400).json({ error: "You cannot block yourself" });
+        return;
+      }
+
+      await prisma.$transaction([
+        prisma.block.upsert({
+          where: {
+            blockerId_blockedId: {
+              blockerId: req.user!.id,
+              blockedId: user.id,
+            },
+          },
+          create: { blockerId: req.user!.id, blockedId: user.id },
+          update: {},
+        }),
+        prisma.follow.deleteMany({
+          where: {
+            OR: [
+              { followerId: req.user!.id, followingId: user.id },
+              { followerId: user.id, followingId: req.user!.id },
+            ],
+          },
+        }),
+        prisma.notification.deleteMany({
+          where: {
+            OR: [
+              { userId: req.user!.id, actorId: user.id },
+              { userId: user.id, actorId: req.user!.id },
+            ],
+          },
+        }),
+      ]);
+
+      res.json({ blocked: true });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to block traveler" });
+    }
+  },
+);
+
+// DELETE /api/users/:username/block – undo a block.
+router.delete(
+  "/:username/block",
+  requireAuth,
+  blockLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+
+      await prisma.block.deleteMany({
+        where: { blockerId: req.user!.id, blockedId: user.id },
+      });
+      res.json({ blocked: false });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to unblock traveler" });
+    }
+  },
+);
+
+// POST /api/users/:username/report – send a private moderation report.
+router.post(
+  "/:username/report",
+  requireAuth,
+  reportLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const body = parseBody(reportUserSchema, req, res);
+      if (!body) return;
+
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (user.id === req.user!.id) {
+        res.status(400).json({ error: "You cannot report yourself" });
+        return;
+      }
+
+      await prisma.userReport.upsert({
+        where: {
+          reporterId_reportedId_status: {
+            reporterId: req.user!.id,
+            reportedId: user.id,
+            status: "OPEN",
+          },
+        },
+        create: {
+          reporterId: req.user!.id,
+          reportedId: user.id,
+          reason: body.reason,
+          details: body.details ?? null,
+        },
+        update: {
+          reason: body.reason,
+          details: body.details ?? null,
+        },
+      });
+
+      res.status(201).json({ reported: true });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to send report" });
     }
   },
 );

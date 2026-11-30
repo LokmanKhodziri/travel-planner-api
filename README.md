@@ -159,6 +159,10 @@ accept an optional access token so they can include the viewer's follow state.
 | `GET` | `/api/users/:username/following` | Public following list with viewer follow state |
 | `POST` | `/api/users/:username/follow` | Follow a traveler (one-way; mutual follows are friends) |
 | `DELETE` | `/api/users/:username/follow` | Unfollow a traveler |
+| `GET` | `/api/users/blocks` | Accounts the viewer has blocked |
+| `POST` | `/api/users/:username/block` | Block a traveler and remove follows/notifications in both directions |
+| `DELETE` | `/api/users/:username/block` | Unblock a traveler |
+| `POST` | `/api/users/:username/report` | Privately report a traveler (`reason`, optional `details`) |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
@@ -308,6 +312,8 @@ Categories: `TRANSPORT`, `ACCOMMODATION`, `FOOD`, `ACTIVITIES`, `SHOPPING`, `OTH
 | `GET` | `/api/admin/locations` | Recent locations |
 | `GET` | `/api/admin/prayer-facilities` | Mosques near recent user locations |
 | `GET` | `/api/admin/halal-restaurants` | Halal restaurants near recent locations |
+| `GET` | `/api/admin/reports` | Traveler safety reports, open first |
+| `PATCH` | `/api/admin/reports/:reportId` | Resolve or reopen a report (`status`: `OPEN` or `RESOLVED`) |
 | `GET` | `/api/admin/settings` | Integration and OAuth config status |
 
 ### Health

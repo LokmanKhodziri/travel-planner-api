@@ -601,6 +601,18 @@ export const markNotificationsReadSchema = z.object({
   ids: z.array(z.string().trim().min(1)).max(100).optional(),
 });
 
+export const reportUserSchema = z.object({
+  reason: z.enum(["SPAM", "HARASSMENT", "IMPERSONATION", "OTHER"]),
+  details: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().max(1000).optional().nullable(),
+  ),
+});
+
+export const updateReportSchema = z.object({
+  status: z.enum(["OPEN", "RESOLVED"]),
+});
+
 export const dateOptionSchema = z
   .object({
     label: requiredText(120, "Label"),

@@ -8,7 +8,9 @@ import {
 import {
   addTripMemberSchema,
   markNotificationsReadSchema,
+  reportUserSchema,
   updateProfileSchema,
+  updateReportSchema,
 } from "../lib/validation.js";
 
 test("usernames are normalized and validated", () => {
@@ -95,6 +97,44 @@ test("notification read payload accepts all or a bounded list", () => {
     markNotificationsReadSchema.safeParse({
       ids: Array.from({ length: 101 }, (_, index) => `n${index}`),
     }).success,
+    false,
+  );
+});
+
+test("traveler reports require a known reason and bounded details", () => {
+  assert.deepEqual(reportUserSchema.parse({ reason: "SPAM" }), {
+    reason: "SPAM",
+  });
+  assert.deepEqual(
+    reportUserSchema.parse({
+      reason: "HARASSMENT",
+      details: "  Repeated unwanted messages.  ",
+    }),
+    { reason: "HARASSMENT", details: "Repeated unwanted messages." },
+  );
+  assert.equal(
+    reportUserSchema.parse({ reason: "OTHER", details: "" }).details,
+    null,
+  );
+  assert.equal(
+    reportUserSchema.safeParse({ reason: "UNKNOWN" }).success,
+    false,
+  );
+  assert.equal(
+    reportUserSchema.safeParse({
+      reason: "OTHER",
+      details: "x".repeat(1001),
+    }).success,
+    false,
+  );
+});
+
+test("admin report updates only accept open or resolved", () => {
+  assert.deepEqual(updateReportSchema.parse({ status: "RESOLVED" }), {
+    status: "RESOLVED",
+  });
+  assert.equal(
+    updateReportSchema.safeParse({ status: "DELETED" }).success,
     false,
   );
 });

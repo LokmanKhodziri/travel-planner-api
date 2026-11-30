@@ -60,6 +60,47 @@ enum NotificationType {
   FOLLOW
 }
 
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  IMPERSONATION
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+}
+
+model Block {
+  blocker   User     @relation("Blocking", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockerId String
+  blocked   User     @relation("BlockedBy", fields: [blockedId], references: [id], onDelete: Cascade)
+  blockedId String
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+model UserReport {
+  id         String       @id @default(cuid())
+  reporter   User         @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reporterId String
+  reported   User         @relation("ReportedUser", fields: [reportedId], references: [id], onDelete: Cascade)
+  reportedId String
+  reason     ReportReason
+  details    String?
+  status     ReportStatus @default(OPEN)
+  createdAt  DateTime     @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@unique([reporterId, reportedId, status])
+  @@index([status, createdAt])
+  @@index([reportedId])
+}
+
 model Notification {
   id        String           @id @default(cuid())
   type      NotificationType @default(FOLLOW)
@@ -102,6 +143,10 @@ model User {
   following               Follow[]                 @relation("FollowSource")
   notifications           Notification[]           @relation("NotificationRecipient")
   notificationActions     Notification[]           @relation("NotificationActor")
+  blocksMade              Block[]                  @relation("Blocking")
+  blocksReceived          Block[]                  @relation("BlockedBy")
+  reportsMade             UserReport[]             @relation("ReportReporter")
+  reportsReceived         UserReport[]             @relation("ReportedUser")
   emailVerificationTokens EmailVerificationToken[]
   passwordResetTokens     PasswordResetToken[]
   placeVerifications      PlaceVerification[]
