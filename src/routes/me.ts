@@ -26,6 +26,7 @@ const userSelect = {
   email: true,
   name: true,
   username: true,
+  discoverable: true,
   image: true,
   homeCity: true,
   timezone: true,
@@ -55,6 +56,7 @@ function serializeUser(
     email: string;
     name: string | null;
     username: string | null;
+    discoverable: boolean;
     image: string | null;
     homeCity: string | null;
     timezone: string | null;
@@ -74,6 +76,7 @@ function serializeUser(
     email: user.email,
     name: user.name,
     username: user.username,
+    discoverable: user.discoverable,
     image: user.image,
     homeCity: user.homeCity,
     timezone: user.timezone,
@@ -156,6 +159,7 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           email: true,
           name: true,
           username: true,
+          discoverable: true,
           image: true,
           homeCity: true,
           timezone: true,
@@ -229,6 +233,7 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       timezone?: string | null;
       preferredCurrency?: string | null;
       autoConvertCurrency?: boolean;
+      discoverable?: boolean;
       prayerMethod?: number;
       asrSchool?: number;
       highLatitudeRule?: number | null;
@@ -268,6 +273,10 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
     if (body.autoConvertCurrency !== undefined) {
       data.autoConvertCurrency = body.autoConvertCurrency;
+    }
+
+    if (body.discoverable !== undefined) {
+      data.discoverable = body.discoverable;
     }
 
     if (body.prayerMethod !== undefined) {

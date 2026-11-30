@@ -7,6 +7,7 @@ import {
 } from "../lib/username.js";
 import {
   addTripMemberSchema,
+  markNotificationsReadSchema,
   updateProfileSchema,
 } from "../lib/validation.js";
 
@@ -46,6 +47,21 @@ test("profile update rejects invalid and reserved usernames", () => {
   );
 });
 
+test("profile discovery can be turned off", () => {
+  assert.equal(
+    updateProfileSchema.parse({ discoverable: false }).discoverable,
+    false,
+  );
+  assert.equal(
+    updateProfileSchema.parse({ discoverable: true }).discoverable,
+    true,
+  );
+  assert.equal(
+    updateProfileSchema.safeParse({ discoverable: "no" }).success,
+    false,
+  );
+});
+
 test("trip members can be added by email or username", () => {
   const byUsername = addTripMemberSchema.parse({
     username: "Aisyah",
@@ -61,6 +77,24 @@ test("trip members can be added by email or username", () => {
 
   assert.equal(
     addTripMemberSchema.safeParse({ role: "VIEWER" }).success,
+    false,
+  );
+});
+
+test("notification read payload accepts all or a bounded list", () => {
+  assert.deepEqual(markNotificationsReadSchema.parse({}), {});
+  assert.deepEqual(
+    markNotificationsReadSchema.parse({ ids: ["notification_1"] }),
+    { ids: ["notification_1"] },
+  );
+  assert.equal(
+    markNotificationsReadSchema.safeParse({ ids: "notification_1" }).success,
+    false,
+  );
+  assert.equal(
+    markNotificationsReadSchema.safeParse({
+      ids: Array.from({ length: 101 }, (_, index) => `n${index}`),
+    }).success,
     false,
   );
 });
