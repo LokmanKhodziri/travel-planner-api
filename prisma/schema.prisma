@@ -178,6 +178,7 @@ model Trip {
   destinationLng  Float?
   travelers       String[] @default([])
   localCurrency   String?
+  isDraft         Boolean  @default(false)
   shareToken      String?  @unique
   imageCredit     String?
   imageCreditUrl  String?

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createTripSchema, setTripDatesSchema } from "../lib/validation.js";
+
+const base = {
+  title: "Draft Japan",
+  description: "Plan first, lock the dates later.",
+};
+
+test("a draft trip accepts a day count without dates", () => {
+  const result = createTripSchema.safeParse({
+    ...base,
+    isDraft: true,
+    draftDays: 4,
+  });
+  assert.equal(result.success, true);
+});
+
+test("a draft trip requires a day count", () => {
+  const result = createTripSchema.safeParse({ ...base, isDraft: true });
+  assert.equal(result.success, false);
+});
+
+test("a dated trip requires both dates", () => {
+  const result = createTripSchema.safeParse({ ...base });
+  assert.equal(result.success, false);
+});
+
+test("a dated trip accepts a valid range", () => {
+  const result = createTripSchema.safeParse({
+    ...base,
+    startDate: "2026-12-10",
+    endDate: "2026-12-12",
+  });
+  assert.equal(result.success, true);
+});
+
+test("a dated trip rejects an end before the start", () => {
+  const result = createTripSchema.safeParse({
+    ...base,
+    startDate: "2026-12-12",
+    endDate: "2026-12-10",
+  });
+  assert.equal(result.success, false);
+});
+
+test("set dates validates the range", () => {
+  assert.equal(
+    setTripDatesSchema.safeParse({
+      startDate: "2027-01-10",
+      endDate: "2027-01-12",
+    }).success,
+    true,
+  );
+  assert.equal(
+    setTripDatesSchema.safeParse({
+      startDate: "2027-01-12",
+      endDate: "2027-01-10",
+    }).success,
+    false,
+  );
+});

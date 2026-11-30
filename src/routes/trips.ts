@@ -22,6 +22,7 @@ import {
   createTripSchema,
   duplicateTripSchema,
   parseBody,
+  setTripDatesSchema,
   travelersSchema,
   updateGuestSuggestionSchema,
   updateTripSchema,
@@ -329,6 +330,7 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
         imageCredit: source.imageCredit,
         imageCreditUrl: source.imageCreditUrl,
         localCurrency: source.localCurrency,
+        isDraft: source.isDraft,
         startDate,
         endDate,
         destinationCity: source.destinationCity,
@@ -399,6 +401,12 @@ router.get("/:id/calendar.ics", async (req: AuthRequest, res) => {
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    if (trip.isDraft) {
+      res.status(400).json({
+        error: "Set the trip dates before exporting a calendar",
+      });
       return;
     }
 
@@ -507,6 +515,17 @@ router.post("/", async (req: AuthRequest, res) => {
     const body = parseBody(createTripSchema, req, res);
     if (!body) return;
 
+    const isDraft = body.isDraft === true;
+    const now = new Date();
+    const draftStart = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 30),
+    );
+    const draftDays = body.draftDays ?? 3;
+    const startDate = isDraft ? draftStart : body.startDate!;
+    const endDate = isDraft
+      ? new Date(draftStart.getTime() + (draftDays - 1) * 86_400_000)
+      : body.endDate!;
+
     const trip = await prisma.trip.create({
       data: {
         title: body.title,
@@ -515,8 +534,9 @@ router.post("/", async (req: AuthRequest, res) => {
         imageCredit: body.imageCredit ?? null,
         imageCreditUrl: body.imageCreditUrl ?? null,
         localCurrency: body.localCurrency ?? null,
-        startDate: body.startDate,
-        endDate: body.endDate,
+        startDate,
+        endDate,
+        isDraft,
         userId: req.user!.id,
         members: { create: { userId: req.user!.id, role: "OWNER" } },
       },
@@ -737,6 +757,66 @@ router.post("/demo", demoTripLimit, async (req: AuthRequest, res) => {
   }
 });
 
+
+// POST /api/trips/:id/set-dates – move a draft plan onto real dates
+router.post("/:id/set-dates", async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(setTripDatesSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...EDIT_ROLES])),
+      },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    if (!trip.isDraft) {
+      res.status(400).json({ error: "This trip already has dates" });
+      return;
+    }
+
+    const deltaSeconds = Math.round(
+      (body.startDate.getTime() - trip.startDate.getTime()) / 1000,
+    );
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (deltaSeconds !== 0) {
+        await tx.$executeRaw`
+          UPDATE "ItineraryActivity"
+          SET "startTime" = "startTime" + make_interval(secs => ${deltaSeconds}),
+              "endTime" = "endTime" + make_interval(secs => ${deltaSeconds})
+          WHERE "tripId" = ${trip.id}
+        `;
+        await tx.$executeRaw`
+          UPDATE "TripExpense"
+          SET "expenseDate" = "expenseDate" + make_interval(secs => ${deltaSeconds})
+          WHERE "tripId" = ${trip.id}
+        `;
+      }
+
+      return tx.trip.update({
+        where: { id: trip.id },
+        data: {
+          startDate: body.startDate,
+          endDate: body.endDate,
+          isDraft: false,
+        },
+      });
+    });
+
+    res.json({ trip: updated, shiftedSeconds: deltaSeconds });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to set the trip dates" });
+  }
+});
+
 // PATCH /api/trips/:id – update trip details/cover
 router.patch("/:id", async (req: AuthRequest, res) => {
   try {
@@ -754,6 +834,12 @@ router.patch("/:id", async (req: AuthRequest, res) => {
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    if (trip.isDraft && (body.startDate || body.endDate)) {
+      res.status(400).json({
+        error: "Use Set dates to move a draft plan onto real dates",
+      });
       return;
     }
 
