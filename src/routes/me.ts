@@ -27,6 +27,8 @@ const userSelect = {
   image: true,
   homeCity: true,
   timezone: true,
+  preferredCurrency: true,
+  autoConvertCurrency: true,
   prayerMethod: true,
   asrSchool: true,
   highLatitudeRule: true,
@@ -53,6 +55,8 @@ function serializeUser(
     image: string | null;
     homeCity: string | null;
     timezone: string | null;
+    preferredCurrency: string | null;
+    autoConvertCurrency: boolean;
     prayerMethod: number;
     asrSchool: number;
     highLatitudeRule: number | null;
@@ -69,6 +73,8 @@ function serializeUser(
     image: user.image,
     homeCity: user.homeCity,
     timezone: user.timezone,
+    preferredCurrency: user.preferredCurrency,
+    autoConvertCurrency: user.autoConvertCurrency,
     prayerMethod: user.prayerMethod,
     asrSchool: user.asrSchool,
     highLatitudeRule: user.highLatitudeRule,
@@ -139,6 +145,8 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           image: true,
           homeCity: true,
           timezone: true,
+          preferredCurrency: true,
+          autoConvertCurrency: true,
           prayerMethod: true,
           asrSchool: true,
           highLatitudeRule: true,
@@ -204,6 +212,8 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       name?: string;
       homeCity?: string | null;
       timezone?: string | null;
+      preferredCurrency?: string | null;
+      autoConvertCurrency?: boolean;
       prayerMethod?: number;
       asrSchool?: number;
       highLatitudeRule?: number | null;
@@ -223,6 +233,14 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
         return;
       }
       data.timezone = timezone;
+    }
+
+    if (body.preferredCurrency !== undefined) {
+      data.preferredCurrency = body.preferredCurrency?.trim().toUpperCase() || null;
+    }
+
+    if (body.autoConvertCurrency !== undefined) {
+      data.autoConvertCurrency = body.autoConvertCurrency;
     }
 
     if (body.prayerMethod !== undefined) {
