@@ -31,6 +31,7 @@ import enrichmentRoutes from "./routes/enrichment.js";
 import jobRoutes from "./routes/jobs.js";
 import photoRoutes from "./routes/photos.js";
 import importRoutes from "./routes/import.js";
+import feedbackRoutes from "./routes/feedback.js";
 
 const app = express();
 const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
@@ -104,6 +105,7 @@ app.use("/api/exchange-rate", exchangeRoutes);
 app.use("/api/trip-cover", tripCoverRoutes);
 app.use("/api/shared", sharedRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/feedback", feedbackRoutes);
 
 // Health
 const APP_VERSION =

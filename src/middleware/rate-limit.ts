@@ -169,3 +169,11 @@ export const demoTripLimit = rateLimit({
   windowMs: 60_000,
   max: DEMO_TRIP_MAX_PER_MINUTE,
 });
+
+/** Beta feedback should be deliberate, not a firehose. */
+export const FEEDBACK_MAX_PER_10_MINUTES = 5;
+export const feedbackLimit = rateLimit({
+  name: "feedback",
+  windowMs: 10 * 60_000,
+  max: FEEDBACK_MAX_PER_10_MINUTES,
+});

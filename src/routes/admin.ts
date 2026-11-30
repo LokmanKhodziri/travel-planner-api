@@ -239,6 +239,31 @@ router.get("/halal-restaurants", placesLookupLimit, async (_req, res) => {
   }
 });
 
+router.get("/feedback", async (req, res) => {
+  try {
+    const query = parseQuery(paginationQuerySchema, req, res);
+    if (!query) return;
+
+    const { page, limit } = query;
+    const [total, feedback] = await Promise.all([
+      prisma.feedback.count(),
+      prisma.feedback.findMany({
+        orderBy: { createAt: "desc" },
+        take: limit,
+        skip: (page - 1) * limit,
+        include: {
+          user: { select: { email: true, name: true } },
+        },
+      }),
+    ]);
+
+    res.json(paginate(feedback, total, toPagination(page, limit)));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load feedback" });
+  }
+});
+
 router.get("/settings", async (_req, res) => {
   res.json({
     sessionTimeoutMinutes: SESSION_TIMEOUT_MINUTES,
