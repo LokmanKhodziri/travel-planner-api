@@ -7,7 +7,10 @@ import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
 import { buildTripCalendar } from "../lib/ics.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
-import { duplicateTripLimit } from "../middleware/rate-limit.js";
+import {
+  demoTripLimit,
+  duplicateTripLimit,
+} from "../middleware/rate-limit.js";
 import {
   EDIT_ROLES,
   MANAGE_ROLES,
@@ -522,6 +525,215 @@ router.post("/", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to create trip" });
+  }
+});
+
+
+// POST /api/trips/demo – a ready-made trip for first-run onboarding
+router.post("/demo", demoTripLimit, async (req: AuthRequest, res) => {
+  try {
+    const now = new Date();
+    const startDate = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 30),
+    );
+    const day = (offset: number, hours: number, minutes = 0) =>
+      new Date(
+        startDate.getTime() +
+          offset * 86_400_000 +
+          hours * 3_600_000 +
+          minutes * 60_000,
+      );
+
+    const locations = [
+      {
+        locationTitle: "Dotonbori",
+        latitude: 34.6687,
+        longitude: 135.5013,
+        order: 0,
+      },
+      {
+        locationTitle: "Umeda Sky Building",
+        latitude: 34.7055,
+        longitude: 135.4902,
+        order: 1,
+      },
+      {
+        locationTitle: "Nara Park",
+        latitude: 34.6851,
+        longitude: 135.843,
+        order: 2,
+      },
+      {
+        locationTitle: "Fushimi Inari Taisha",
+        latitude: 34.9671,
+        longitude: 135.7727,
+        order: 3,
+      },
+      {
+        locationTitle: "Kiyomizu-dera",
+        latitude: 34.9949,
+        longitude: 135.785,
+        order: 4,
+      },
+    ];
+
+    const activities = [
+      {
+        title: "Arrive in Osaka and check in",
+        description: "Drop the bags and take an easy first walk around Dotonbori.",
+        address: "Dotonbori, Osaka",
+        latitude: 34.6687,
+        longitude: 135.5013,
+        startTime: day(0, 9),
+        endTime: day(0, 10, 30),
+        order: 0,
+      },
+      {
+        title: "Dotonbori street food",
+        description: "Takoyaki, okonomiyaki and a slow walk along the canal.",
+        address: "Dotonbori, Osaka",
+        latitude: 34.6687,
+        longitude: 135.5013,
+        startTime: day(0, 12, 30),
+        endTime: day(0, 14),
+        order: 1,
+      },
+      {
+        title: "Umeda Sky Building at sunset",
+        description: "Ride up for the floating garden observatory and city views.",
+        address: "Umeda Sky Building, Osaka",
+        latitude: 34.7055,
+        longitude: 135.4902,
+        startTime: day(0, 17, 30),
+        endTime: day(0, 19),
+        order: 2,
+      },
+      {
+        title: "Train to Nara",
+        description: "A quick ride into the deer park and old capital.",
+        address: "Nara Park, Nara",
+        latitude: 34.6851,
+        longitude: 135.843,
+        startTime: day(1, 8),
+        endTime: day(1, 9, 30),
+        order: 3,
+      },
+      {
+        title: "Nara Park and the deer",
+        description: "Feed the deer and walk toward Todai-ji.",
+        address: "Nara Park, Nara",
+        latitude: 34.6851,
+        longitude: 135.843,
+        startTime: day(1, 10),
+        endTime: day(1, 12),
+        order: 4,
+      },
+      {
+        title: "Todai-ji Temple",
+        description: "The Great Buddha and the enormous wooden hall.",
+        address: "Todai-ji, Nara",
+        latitude: 34.689,
+        longitude: 135.8398,
+        startTime: day(1, 14),
+        endTime: day(1, 15, 30),
+        order: 5,
+      },
+      {
+        title: "Fushimi Inari before the crowds",
+        description: "Walk the torii gates early and take the quiet side paths.",
+        address: "Fushimi Inari Taisha, Kyoto",
+        latitude: 34.9671,
+        longitude: 135.7727,
+        startTime: day(2, 8, 30),
+        endTime: day(2, 10, 30),
+        order: 6,
+      },
+      {
+        title: "Kiyomizu-dera and the old lanes",
+        description: "Temple views, then the sloping streets of Higashiyama.",
+        address: "Kiyomizu-dera, Kyoto",
+        latitude: 34.9949,
+        longitude: 135.785,
+        startTime: day(2, 13),
+        endTime: day(2, 15),
+        order: 7,
+      },
+      {
+        title: "Gion evening walk",
+        description: "Lantern-lit lanes and a quiet end to the day.",
+        address: "Gion, Kyoto",
+        latitude: 35.0037,
+        longitude: 135.7778,
+        startTime: day(2, 18),
+        endTime: day(2, 19, 30),
+        order: 8,
+      },
+      {
+        title: "Kuromon breakfast and shopping",
+        description: "Market breakfast, then a last pass through Shinsaibashi.",
+        address: "Kuromon Ichiba Market, Osaka",
+        latitude: 34.665,
+        longitude: 135.506,
+        startTime: day(3, 9),
+        endTime: day(3, 11, 30),
+        order: 9,
+      },
+      {
+        title: "Airport transfer",
+        description: "Head to KIX with time for the flight home.",
+        address: "Kansai International Airport",
+        latitude: 34.4347,
+        longitude: 135.244,
+        startTime: day(3, 15),
+        endTime: day(3, 16),
+        order: 10,
+      },
+    ];
+
+    const trip = await prisma.trip.create({
+      data: {
+        title: "Sample: Osaka, Nara & Kyoto",
+        description:
+          "A four-day sample journey through Kansai: Osaka street food, the deer of Nara and the temples of Kyoto. Use it to explore the planner, prayer times, nearby Halal food, expenses and the offline map.",
+        imageUrl:
+          "https://images.unsplash.com/photo-1528360983277-13d401cdc186?auto=format&fit=crop&w=1600&q=80",
+        startDate,
+        endDate: day(3, 23, 59),
+        destinationCity: "Osaka",
+        destinationLat: 34.6937,
+        destinationLng: 135.5023,
+        travelers: ["Aisyah", "Omar"],
+        localCurrency: "MYR",
+        userId: req.user!.id,
+        members: { create: { userId: req.user!.id, role: "OWNER" } },
+        locations: { create: locations },
+        activities: { create: activities },
+        budget: {
+          create: {
+            currency: "MYR",
+            totalAmount: 6000,
+            categoryBudgets: {
+              TRANSPORT: 1200,
+              ACCOMMODATION: 2500,
+              FOOD: 1200,
+              ACTIVITIES: 800,
+              SHOPPING: 300,
+            },
+          },
+        },
+      },
+      include: {
+        _count: {
+          select: { locations: true, activities: true, expenses: true },
+        },
+      },
+    });
+
+    const { _count, ...rest } = trip;
+    res.status(201).json({ ...rest, role: "OWNER", counts: _count });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to create the sample trip" });
   }
 });
 
