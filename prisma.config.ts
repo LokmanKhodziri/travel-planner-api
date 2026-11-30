@@ -11,7 +11,8 @@ import { defineConfig, env } from "prisma/config";
  */
 function migrationUrl(): string {
   const explicit =
-    process.env.DATABASE_URL_UNPOOLED ?? process.env.DIRECT_URL;
+    process.env.DATABASE_URL_UNPOOLED?.trim() ||
+    process.env.DIRECT_URL?.trim();
   if (explicit) return explicit;
 
   return env("DATABASE_URL").replace("-pooler.", ".");
