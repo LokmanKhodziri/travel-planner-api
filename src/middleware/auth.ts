@@ -153,6 +153,56 @@ export async function requireAuth(
   }
 }
 
+/**
+ * Public endpoints that gain extra context when signed in. Invalid or expired
+ * tokens are ignored so a stale cookie never blocks a public profile page.
+ */
+export async function optionalAuth(
+  req: AuthRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  if (req.user) {
+    next();
+    return;
+  }
+
+  const token = getTokenFromRequest(req);
+  const payload = token ? verifyToken(token) : null;
+  if (!payload) {
+    next();
+    return;
+  }
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        image: true,
+        role: true,
+        tokenVersion: true,
+      },
+    });
+
+    if (user && user.tokenVersion === payload.ver) {
+      req.user = {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        image: user.image,
+        role: user.role,
+      };
+    }
+  } catch (e) {
+    console.error("Failed to load optional user:", e);
+  }
+
+  next();
+}
+
 export async function requireAdmin(
   req: AuthRequest,
   res: Response,

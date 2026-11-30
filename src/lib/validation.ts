@@ -1,6 +1,11 @@
 import type { Request, Response } from "express";
 import { z } from "zod";
 import { ExpenseCategory } from "@prisma/client";
+import {
+  RESERVED_USERNAMES,
+  USERNAME_MAX,
+  USERNAME_MIN,
+} from "./username.js";
 
 function requiredText(max: number, label: string) {
   return z
@@ -104,6 +109,28 @@ export const deleteAccountSchema = z.object({
 export const updateProfileSchema = z
   .object({
     name: requiredText(80, "Name").optional(),
+    username: z.preprocess(
+      (value) => (typeof value === "string" ? value.trim().toLowerCase() : value),
+      z
+        .string()
+        .min(
+          USERNAME_MIN,
+          `Username must be at least ${USERNAME_MIN} characters`,
+        )
+        .max(
+          USERNAME_MAX,
+          `Username must be ${USERNAME_MAX} characters or fewer`,
+        )
+        .regex(
+          /^[a-z0-9_]+$/,
+          "Use lowercase letters, numbers and underscores only",
+        )
+        .refine(
+          (value) => !RESERVED_USERNAMES.has(value),
+          "That username is reserved",
+        )
+        .optional(),
+    ),
     homeCity: z.preprocess(
       (value) => (value === "" ? null : value),
       z.string().trim().max(120).optional().nullable(),
@@ -534,14 +561,27 @@ export const paginationQuerySchema = z.object({
 
 export const tripMemberRoleSchema = z.enum(["EDITOR", "VIEWER"]);
 
-export const addTripMemberSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .email("Valid email required")
-    .transform((value) => value.toLowerCase()),
-  role: tripMemberRoleSchema,
-});
+export const addTripMemberSchema = z
+  .object({
+    email: z
+      .string()
+      .trim()
+      .email("Valid email required")
+      .transform((value) => value.toLowerCase())
+      .optional(),
+    username: z
+      .string()
+      .trim()
+      .min(USERNAME_MIN, "Username is too short")
+      .max(USERNAME_MAX, "Username is too long")
+      .transform((value) => value.toLowerCase())
+      .optional(),
+    role: tripMemberRoleSchema,
+  })
+  .refine((data) => Boolean(data.email || data.username), {
+    message: "Enter an email or username",
+    path: ["email"],
+  });
 
 export const updateTripMemberSchema = z.object({
   role: tripMemberRoleSchema,

@@ -177,3 +177,19 @@ export const feedbackLimit = rateLimit({
   windowMs: 10 * 60_000,
   max: FEEDBACK_MAX_PER_10_MINUTES,
 });
+
+/** Username search is typed ahead; keep it cheap and hard to scrape. */
+export const USER_SEARCH_MAX_PER_MINUTE = 60;
+export const userSearchLimit = rateLimit({
+  name: "user-search",
+  windowMs: 60_000,
+  max: USER_SEARCH_MAX_PER_MINUTE,
+});
+
+/** Follow toggles are cheap but should still be bounded. */
+export const FOLLOW_MAX_PER_MINUTE = 60;
+export const followLimit = rateLimit({
+  name: "follow",
+  windowMs: 60_000,
+  max: FOLLOW_MAX_PER_MINUTE,
+});
