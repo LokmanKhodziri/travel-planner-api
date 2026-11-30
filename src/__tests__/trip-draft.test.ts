@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTripSchema, setTripDatesSchema } from "../lib/validation.js";
+import {
+  createTripSchema,
+  dateOptionSchema,
+  setTripDatesSchema,
+} from "../lib/validation.js";
 
 const base = {
   title: "Draft Japan",
@@ -59,4 +63,31 @@ test("set dates validates the range", () => {
     }).success,
     false,
   );
+});
+
+test("a date option accepts a label and a valid range", () => {
+  const result = dateOptionSchema.safeParse({
+    label: "March school holidays",
+    startDate: "2027-03-10",
+    endDate: "2027-03-12",
+  });
+  assert.equal(result.success, true);
+});
+
+test("a date option rejects an end before the start", () => {
+  const result = dateOptionSchema.safeParse({
+    label: "March school holidays",
+    startDate: "2027-03-12",
+    endDate: "2027-03-10",
+  });
+  assert.equal(result.success, false);
+});
+
+test("a date option requires a label", () => {
+  const result = dateOptionSchema.safeParse({
+    label: "",
+    startDate: "2027-03-10",
+    endDate: "2027-03-12",
+  });
+  assert.equal(result.success, false);
 });

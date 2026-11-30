@@ -192,6 +192,7 @@ model Trip {
   suggestions GuestSuggestion[]
   photos      TripPhoto[]
   members     TripMember[]
+  dateOptions TripDateOption[]
 
   createAt DateTime  @default(now())
   updateAt DateTime? @updatedAt
@@ -273,6 +274,19 @@ model TripExpense {
 
   @@index([tripId, expenseDate])
   @@index([activityId])
+}
+
+/// Candidate date windows for a draft trip. Applying one uses set-dates.
+model TripDateOption {
+  id        String   @id @default(cuid())
+  label     String
+  startDate DateTime
+  endDate   DateTime
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId    String
+  createAt  DateTime @default(now())
+
+  @@index([tripId, startDate])
 }
 
 model TripBudget {

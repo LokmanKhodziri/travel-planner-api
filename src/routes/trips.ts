@@ -306,6 +306,7 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
         locations: { orderBy: { order: "asc" } },
         activities: { orderBy: { startTime: "asc" } },
         budget: true,
+        dateOptions: { orderBy: { startDate: "asc" } },
       },
     });
     if (!source) {
@@ -357,6 +358,13 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
             startTime: activity.startTime,
             endTime: activity.endTime,
             order: activity.order,
+          })),
+        },
+        dateOptions: {
+          create: source.dateOptions.map((option) => ({
+            label: option.label,
+            startDate: option.startDate,
+            endDate: option.endDate,
           })),
         },
         budget: source.budget
@@ -442,6 +450,7 @@ router.get("/:id/shell", async (req: AuthRequest, res) => {
       },
       include: {
         locations: { orderBy: { order: "asc" } },
+        dateOptions: { orderBy: { startDate: "asc" } },
         _count: {
           select: { activities: true, expenses: true, suggestions: true },
         },
@@ -776,11 +785,6 @@ router.post("/:id/set-dates", async (req: AuthRequest, res) => {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
-    if (!trip.isDraft) {
-      res.status(400).json({ error: "This trip already has dates" });
-      return;
-    }
-
     const deltaSeconds = Math.round(
       (body.startDate.getTime() - trip.startDate.getTime()) / 1000,
     );
