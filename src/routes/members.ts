@@ -32,6 +32,7 @@ const memberSelect = {
       email: true,
       name: true,
       image: true,
+      username: true,
     },
   },
 } as const;
@@ -89,14 +90,20 @@ router.post("/", async (req: AuthRequest, res) => {
     const trip = await loadTrip(req, res, MANAGE_ROLES);
     if (!trip) return;
 
-    const user = await prisma.user.findUnique({
-      where: { email: body.email },
-      select: { id: true, email: true, name: true, image: true },
+    const identifier = body.email ?? body.username ?? "";
+    const user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: identifier },
+          { username: identifier },
+        ],
+      },
+      select: { id: true, email: true, name: true, image: true, username: true },
     });
     if (!user) {
       res.status(404).json({
         error:
-          "No Musafir-Go account uses that email. Ask them to sign up first.",
+          "No Musafir-Go account matches that email or username. Ask them to sign up first.",
       });
       return;
     }

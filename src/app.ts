@@ -12,6 +12,7 @@ import {
 import { captureException } from "./lib/monitoring.js";
 import authRoutes from "./routes/auth.js";
 import meRoutes from "./routes/me.js";
+import userRoutes from "./routes/users.js";
 import tripsRoutes from "./routes/trips.js";
 import locationsRoutes from "./routes/locations.js";
 import muslimFeaturesRoutes from "./routes/muslim-features.js";
@@ -87,6 +88,7 @@ app.use("/auth", authRoutes);
 
 // API
 app.use("/api/auth/me", meRoutes);
+app.use("/api/users", userRoutes);
 app.use("/api/trips/:tripId/date-options", dateOptionRoutes);
 app.use("/api/trips", tripsRoutes);
 app.use("/api/trips/:tripId/members", memberRoutes);
