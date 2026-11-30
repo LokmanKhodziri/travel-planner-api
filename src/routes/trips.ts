@@ -325,6 +325,7 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
         imageUrl: source.imageUrl,
         imageCredit: source.imageCredit,
         imageCreditUrl: source.imageCreditUrl,
+        localCurrency: source.localCurrency,
         startDate,
         endDate,
         destinationCity: source.destinationCity,
@@ -510,6 +511,7 @@ router.post("/", async (req: AuthRequest, res) => {
         imageUrl: body.imageUrl ?? null,
         imageCredit: body.imageCredit ?? null,
         imageCreditUrl: body.imageCreditUrl ?? null,
+        localCurrency: body.localCurrency ?? null,
         startDate: body.startDate,
         endDate: body.endDate,
         userId: req.user!.id,
@@ -563,6 +565,9 @@ router.patch("/:id", async (req: AuthRequest, res) => {
           : {}),
         ...(body.imageCreditUrl !== undefined
           ? { imageCreditUrl: body.imageCreditUrl }
+          : {}),
+        ...(body.localCurrency !== undefined
+          ? { localCurrency: body.localCurrency }
           : {}),
         startDate,
         endDate,
