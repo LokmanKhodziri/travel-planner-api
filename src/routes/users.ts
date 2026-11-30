@@ -565,15 +565,25 @@ router.delete(
       });
 
       try {
-        await prisma.notification.deleteMany({
-          where: {
-            userId: user.id,
-            actorId: req.user!.id,
-            type: "FOLLOW",
-          },
-        });
+        await Promise.all([
+          prisma.notification.deleteMany({
+            where: {
+              userId: user.id,
+              actorId: req.user!.id,
+              type: "FOLLOW",
+            },
+          }),
+          // A follower stops seeing plans shared by the person they unfollow.
+          prisma.notification.deleteMany({
+            where: {
+              userId: req.user!.id,
+              actorId: user.id,
+              type: "TRIP_SHARED",
+            },
+          }),
+        ]);
       } catch (notificationError) {
-        console.error("Failed to remove follow notification:", notificationError);
+        console.error("Failed to remove follow notifications:", notificationError);
       }
 
       const followers = await prisma.follow.count({

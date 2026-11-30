@@ -839,7 +839,7 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
           ? {}
           : tripMemberFilter(req.user!.id, [...MANAGE_ROLES])),
       },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -851,6 +851,37 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
       data: { visibility: body.visibility },
       select: { id: true, visibility: true },
     });
+
+    try {
+      if (body.visibility === "FOLLOWERS") {
+        const followers = await prisma.follow.findMany({
+          where: { followingId: trip.userId },
+          select: { followerId: true },
+        });
+        if (followers.length > 0) {
+          await prisma.notification.createMany({
+            data: followers.map((follower) => ({
+              userId: follower.followerId,
+              actorId: trip.userId,
+              type: "TRIP_SHARED",
+              tripId: trip.id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      } else {
+        await prisma.notification.deleteMany({
+          where: { type: "TRIP_SHARED", tripId: trip.id },
+        });
+      }
+    } catch (notificationError) {
+      // Visibility is the source of truth; notifications are best-effort.
+      console.error(
+        "Failed to sync trip-share notifications:",
+        notificationError,
+      );
+    }
+
     res.json(updated);
   } catch (e) {
     console.error(e);

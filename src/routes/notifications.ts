@@ -25,6 +25,15 @@ type Actor = {
   createdAt: Date;
 };
 
+const tripSelect = {
+  id: true,
+  title: true,
+  startDate: true,
+  endDate: true,
+  imageUrl: true,
+  isDraft: true,
+} as const;
+
 function serializeActor(actor: Actor) {
   return {
     id: actor.id,
@@ -45,7 +54,7 @@ async function followingSet(viewerId: string, actorIds: string[]) {
   return new Set(rows.map((row) => row.followingId));
 }
 
-// GET /api/notifications – latest follow activity for the signed-in account.
+// GET /api/notifications – latest follow and shared-plan activity.
 router.get("/", async (req: AuthRequest, res) => {
   try {
     const [rows, unreadCount] = await Promise.all([
@@ -59,6 +68,7 @@ router.get("/", async (req: AuthRequest, res) => {
           readAt: true,
           createdAt: true,
           actor: { select: actorSelect },
+          trip: { select: tripSelect },
         },
       }),
       prisma.notification.count({
@@ -82,6 +92,16 @@ router.get("/", async (req: AuthRequest, res) => {
         readAt: row.readAt?.toISOString() ?? null,
         createAt: row.createdAt.toISOString(),
         actor: row.actor ? serializeActor(row.actor) : null,
+        trip: row.trip
+          ? {
+              id: row.trip.id,
+              title: row.trip.title,
+              startDate: row.trip.startDate.toISOString(),
+              endDate: row.trip.endDate.toISOString(),
+              imageUrl: row.trip.imageUrl,
+              isDraft: row.trip.isDraft,
+            }
+          : null,
         isFollowing: row.actor ? following.has(row.actor.id) : false,
       })),
     });

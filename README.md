@@ -174,13 +174,15 @@ opt out of search with `discoverable: false`; direct profile links still work.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/notifications` | Latest 50 follow notifications plus the unread count |
+| `GET` | `/api/notifications` | Latest 50 follow and shared-plan notifications plus the unread count |
 | `GET` | `/api/notifications/unread-count` | Lightweight unread count for the navbar badge |
 | `POST` | `/api/notifications/read` | Mark all notifications, or a list of `ids`, as read |
 
 Following creates one notification per follower (re-following an account does not
-duplicate it). Unfollowing removes the matching notification. Notifications cascade
-when either account is deleted.
+duplicate it). Sharing a trip with followers notifies existing followers once per
+trip, and turning sharing off removes those notifications. Unfollowing removes the
+matching follow and shared-plan notifications. Notifications cascade when either
+account or the trip is deleted.
 
 ## Health and observability
 
