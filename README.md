@@ -170,6 +170,12 @@ Existing accounts receive a generated username the next time they load their pro
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
 opt out of search with `discoverable: false`; direct profile links still work.
 
+### Feed (`/api/feed`) — auth required
+
+| Method | Path | Description |
+|--------|------|-------------|
+| `GET` | `/api/feed/following` | Up to 40 plans shared by travelers the viewer follows; blocked accounts are excluded |
+
 ### Notifications (`/api/notifications`) — auth required
 
 | Method | Path | Description |
