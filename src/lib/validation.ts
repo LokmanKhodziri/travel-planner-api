@@ -561,6 +561,18 @@ export const dateOptionSchema = z
     label: requiredText(120, "Label"),
     startDate: dateValue,
     endDate: dateValue,
+    targetFare: z.preprocess(
+      (value) =>
+        value === "" || value === undefined || value === null ? null : value,
+      z.coerce
+        .number()
+        .nonnegative("Target fare cannot be negative")
+        .max(1_000_000_000, "Target fare is too large")
+        .nullable(),
+    ),
+    currency: optionalCurrencyCode,
+    airline: optionalText(120),
+    note: optionalText(500),
   })
   .refine((option) => option.endDate >= option.startDate, {
     message: "End date cannot be before the start date",

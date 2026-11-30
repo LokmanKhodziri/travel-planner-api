@@ -87,6 +87,10 @@ router.post("/", async (req: AuthRequest, res) => {
         label: body.label,
         startDate: body.startDate,
         endDate: body.endDate,
+        targetFare: body.targetFare ?? null,
+        currency: body.currency ?? null,
+        airline: body.airline ?? null,
+        note: body.note ?? null,
       },
     });
     res.status(201).json(option);
