@@ -153,3 +153,11 @@ export const calendarImportLimit = rateLimit({
   windowMs: 60_000,
   max: CALENDAR_IMPORT_MAX_PER_MINUTE,
 });
+
+/** Booking confirmations are parsed and previewed; keep it deliberate. */
+export const BOOKING_IMPORT_MAX_PER_MINUTE = 10;
+export const bookingImportLimit = rateLimit({
+  name: "booking-import",
+  windowMs: 60_000,
+  max: BOOKING_IMPORT_MAX_PER_MINUTE,
+});
