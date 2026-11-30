@@ -63,6 +63,7 @@ enum JobStatus {
 
 enum NotificationType {
   FOLLOW
+  TRIP_SHARED
 }
 
 enum ReportReason {
@@ -113,13 +114,19 @@ model Notification {
   userId    String
   actor     User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: Cascade)
   actorId   String?
+  trip      Trip?            @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId    String?
   readAt    DateTime?
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
+  // Kept for existing follow-notification upserts.
   @@unique([userId, actorId, type])
+  // One notification per follower per shared trip.
+  @@unique([userId, actorId, type, tripId])
   @@index([userId, readAt, createdAt])
   @@index([actorId])
+  @@index([tripId])
 }
 
 model User {
@@ -281,6 +288,7 @@ model Trip {
   suggestions GuestSuggestion[]
   photos      TripPhoto[]
   members     TripMember[]
+  notifications Notification[]
   dateOptions TripDateOption[]
 
   createAt DateTime  @default(now())
