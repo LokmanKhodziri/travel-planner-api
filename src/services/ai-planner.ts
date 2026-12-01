@@ -476,7 +476,8 @@ export async function applyRevision(input: {
   tripId: string;
   operations: AiRevisionOperation[];
 }) {
-  const trip = await prisma.trip.findUnique({
+  return prisma.$transaction(async (tx) => {
+  const trip = await tx.trip.findUnique({
     where: { id: input.tripId },
     select: {
       id: true,
@@ -507,7 +508,7 @@ export async function applyRevision(input: {
       if (minutes(operation.endTime) <= minutes(operation.startTime)) {
         throw new Error("An added activity has an invalid time range.");
       }
-      await prisma.itineraryActivity.create({
+      await tx.itineraryActivity.create({
         data: {
           tripId: trip.id,
           title: operation.title,
@@ -526,7 +527,7 @@ export async function applyRevision(input: {
     if (!activity) throw new Error("An activity ID does not belong to this trip.");
 
     if (operation.type === "delete_activity") {
-      await prisma.itineraryActivity.delete({ where: { id: activity.id } });
+      await tx.itineraryActivity.delete({ where: { id: activity.id } });
       byId.delete(activity.id);
       continue;
     }
@@ -552,7 +553,7 @@ export async function applyRevision(input: {
       throw new Error("An updated activity has an invalid time range.");
     }
 
-    await prisma.itineraryActivity.update({
+    await tx.itineraryActivity.update({
       where: { id: activity.id },
       data: {
         ...(operation.title !== undefined ? { title: operation.title } : {}),
@@ -569,4 +570,5 @@ export async function applyRevision(input: {
   }
 
   return { applied: input.operations.length };
+  });
 }
