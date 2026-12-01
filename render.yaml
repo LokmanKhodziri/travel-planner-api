@@ -49,5 +49,15 @@ services:
         value: uploads
       - key: JOB_WORKER_ENABLED
         value: "true"
+      - key: AI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: GOOGLE_GENERATIVE_AI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
       - key: ADMIN_EMAILS
         value: admin123@travel.com
+      - key: ENFORCE_DATABASE_ISOLATION
+        value: "true"
+      - key: PRODUCTION_DATABASE_HOST
+        value: ep-damp-credit-a1mgdrz9-pooler.ap-southeast-1.aws.neon.tech

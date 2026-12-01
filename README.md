@@ -181,7 +181,7 @@ opt out of search with `discoverable: false`; direct profile links still work.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/feed/following` | Up to 40 plans shared by travelers the viewer follows; blocked accounts are excluded |
+| `GET` | `/api/feed/following` | Up to 40 plans shared by followed travelers; `scope=friends` and `when=upcoming\|past` filters; blocked accounts excluded |
 
 ### Notifications (`/api/notifications`) — auth required
 

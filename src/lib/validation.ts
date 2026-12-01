@@ -1,4 +1,10 @@
 import type { Request, Response } from "express";
+export {
+  aiApplyRevisionSchema,
+  aiApplyTripDraftSchema,
+  aiRevisionRequestSchema,
+  aiTripDraftRequestSchema,
+} from "./ai-schemas.js";
 import { z } from "zod";
 import { ExpenseCategory } from "@prisma/client";
 import {
