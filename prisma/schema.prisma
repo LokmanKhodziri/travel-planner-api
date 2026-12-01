@@ -78,6 +78,8 @@ enum NotificationType {
   TRIP_SHARED
   TRIP_ADDED
   TRIP_COMMENT
+  TRIP_ROLE_CHANGED
+  TRIP_REMOVED
 }
 
 enum ReportReason {

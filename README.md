@@ -194,7 +194,8 @@ opt out of search with `discoverable: false`; direct profile links still work.
 Following creates one notification per follower (re-following an account does not
 duplicate it). Sharing a trip with followers notifies existing followers once per
 trip, and turning sharing off removes those notifications. Adding a trip member
-creates one trip-invite notification; removing or leaving the trip deletes it.
+creates one trip-invite notification; role changes and owner removals notify the
+affected member, and leaving the trip deletes the invite notification.
 Unfollowing removes the matching follow and shared-plan notifications.
 Notifications cascade when either account or the trip is deleted. Users can mute
 new follower, shared-plan, trip-invite or trip-comment alerts from their profile;

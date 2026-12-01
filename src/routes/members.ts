@@ -23,6 +23,51 @@ const ROLE_ORDER: Record<string, number> = {
   VIEWER: 2,
 };
 
+async function notifyMemberAccess(input: {
+  userId: string;
+  tripId: string;
+  actorId: string;
+  type: "TRIP_ROLE_CHANGED" | "TRIP_REMOVED";
+}) {
+  if (input.userId === input.actorId) return;
+
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: input.userId },
+      select: { notifyTripInvites: true },
+    });
+    if (!user?.notifyTripInvites) return;
+
+    const existing = await prisma.notification.findFirst({
+      where: {
+        userId: input.userId,
+        actorId: input.actorId,
+        type: input.type,
+        tripId: input.tripId,
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      await prisma.notification.update({
+        where: { id: existing.id },
+        data: { readAt: null, createdAt: new Date() },
+      });
+    } else {
+      await prisma.notification.create({
+        data: {
+          userId: input.userId,
+          actorId: input.actorId,
+          type: input.type,
+          tripId: input.tripId,
+        },
+      });
+    }
+  } catch (e) {
+    console.error("Failed to notify member access change:", e);
+  }
+}
+
 function displayName(user: {
   name: string | null;
   username: string | null;
@@ -216,6 +261,13 @@ router.patch("/:memberId", async (req: AuthRequest, res) => {
       select: memberSelect,
     });
 
+    void notifyMemberAccess({
+      userId: member.user.id,
+      tripId: trip.id,
+      actorId: req.user!.id,
+      type: "TRIP_ROLE_CHANGED",
+    });
+
     void recordTripEvent({
       tripId: trip.id,
       actorId: req.user!.id,
@@ -284,6 +336,13 @@ router.delete("/:memberId", async (req: AuthRequest, res) => {
     } catch (notificationError) {
       console.error("Failed to remove trip-member notification:", notificationError);
     }
+
+    void notifyMemberAccess({
+      userId: member.userId,
+      tripId,
+      actorId: req.user!.id,
+      type: "TRIP_REMOVED",
+    });
 
     void recordTripEvent({
       tripId,
