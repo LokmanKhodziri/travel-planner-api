@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   aiApplyRevisionSchema,
   aiBillScanResultSchema,
+  aiBillTextRequestSchema,
   aiExpenseSuggestionSchema,
   aiRevisionOperationSchema,
   aiTripDraftRequestSchema,
@@ -113,6 +114,14 @@ test("AI expense suggestions require a budget and valid expenses", () => {
       expenses: [],
     }).success,
     false,
+  );
+});
+
+test("bill text requests require a short text block", () => {
+  assert.equal(aiBillTextRequestSchema.safeParse({ text: "abc" }).success, false);
+  assert.equal(
+    aiBillTextRequestSchema.safeParse({ text: "TOTAL MYR 46.50" }).success,
+    true,
   );
 });
 

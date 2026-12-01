@@ -7,6 +7,7 @@ import {
   aiApplyExpenseSuggestionSchema,
   aiApplyRevisionSchema,
   aiApplyTripDraftSchema,
+  aiBillTextRequestSchema,
   aiExpenseSuggestionRequestSchema,
   aiRevisionRequestSchema,
   aiTripClarifyRequestSchema,
@@ -24,6 +25,7 @@ import {
   generateItineraryRevision,
   generateTripClarification,
   generateTripDraft,
+  parseBillText,
   scanBillImage,
 } from "../services/ai-planner.js";
 
@@ -261,6 +263,48 @@ router.post(
       }
       console.error("AI expense apply error:", e);
       res.status(500).json({ error: "Failed to apply the expense suggestion." });
+    }
+  },
+);
+
+// POST /api/ai/trips/:tripId/expenses/parse-text – read bill text into an expense.
+router.post(
+  "/trips/:tripId/expenses/parse-text",
+  aiLimit,
+  async (req: AuthRequest, res) => {
+    if (!aiConfigured()) {
+      aiUnavailable(res);
+      return;
+    }
+    const body = parseBody(aiBillTextRequestSchema, req, res);
+    if (!body) return;
+
+    const trip = await getTripForRole(
+      String(req.params.tripId),
+      req.user!.id,
+      EDIT_ROLES,
+    );
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    try {
+      const expense = await parseBillText({
+        text: body.text,
+        tripId: trip.id,
+      });
+      res.json({ expense });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "";
+      if (message === "AI_NOT_A_RECEIPT") {
+        res.status(422).json({
+          error:
+            "This text does not look like a bill. Check the amount and total line.",
+        });
+        return;
+      }
+      handleAiError(res, e);
     }
   },
 );
