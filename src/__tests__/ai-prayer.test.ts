@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AiTripDraft } from "../lib/ai-schemas.js";
-import { applyPrayerGuardrails, type PrayerRow } from "../lib/ai-prayer.js";
+import {
+  applyPrayerGuardrails,
+  repairTimelineOverlaps,
+  type PrayerRow,
+} from "../lib/ai-prayer.js";
 
 const rows: PrayerRow[] = [
   {
@@ -55,7 +59,7 @@ function draft(day: {
         })),
       },
     ],
-    prayerNotes: "Jummah is not applicable because the plan is not on a Friday.",
+    prayerNotes: "No Jummah is scheduled as none of the trip days is a Friday.",
     halalNotes: null,
   };
 }
@@ -88,7 +92,37 @@ test("a Friday draft gets Jummah and exact prayer times", () => {
   assert.equal(asr?.startTime, "15:45");
 
   assert.doesNotMatch(result.prayerNotes ?? "", /not applicable/i);
+  assert.doesNotMatch(result.prayerNotes ?? "", /no jummah/i);
   assert.match(result.prayerNotes ?? "", /Jummah is scheduled on 2026-12-11/);
+});
+
+test("overlaps are repaired around anchored prayer times", () => {
+  const result = repairTimelineOverlaps(
+    draft({
+      date: "2026-12-09",
+      activities: [
+        { title: "Museum", startTime: "09:00", endTime: "11:00" },
+        { title: "Old Town", startTime: "11:30", endTime: "13:00" },
+        { title: "Dhuhr Prayer", startTime: "12:15", endTime: "12:45" },
+        { title: "Lunch", startTime: "13:00", endTime: "14:00" },
+      ],
+    }),
+  );
+
+  const times = result.days[0].activities.map((activity) => ({
+    title: activity.title,
+    start: activity.startTime,
+    end: activity.endTime,
+  }));
+  const dhuhr = times.find((item) => item.title === "Dhuhr Prayer");
+  assert.equal(dhuhr?.start, "12:15");
+
+  for (let index = 1; index < times.length; index += 1) {
+    assert.ok(
+      times[index].start >= times[index - 1].end,
+      `${times[index - 1].title} must end before ${times[index].title}`,
+    );
+  }
 });
 
 test("combined prayers are split onto the real times", () => {

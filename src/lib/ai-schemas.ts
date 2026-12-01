@@ -16,12 +16,25 @@ export const expenseCategorySchema = z.enum([
   "OTHER",
 ]);
 
+export const draftActivityKindSchema = z.enum([
+  "activity",
+  "food",
+  "prayer",
+  "transport",
+  "lodging",
+  "other",
+]);
+
+export type DraftActivityKind = z.infer<typeof draftActivityKindSchema>;
+
 export const aiDraftActivitySchema = z.object({
   title: z.string().trim().min(1).max(140),
   description: z.string().trim().max(800).nullable().optional(),
   address: z.string().trim().max(240).nullable().optional(),
   startTime: timeString,
   endTime: timeString,
+  placeId: z.string().trim().max(200).nullable().optional(),
+  kind: draftActivityKindSchema.nullable().optional(),
 });
 
 export const aiDraftDaySchema = z.object({
@@ -267,6 +280,8 @@ const modelActivitySchema = z.object({
   address: z.string(),
   startTime: z.string(),
   endTime: z.string(),
+  placeId: z.string(),
+  kind: z.string(),
 });
 
 const modelBudgetSchema = z.object({
