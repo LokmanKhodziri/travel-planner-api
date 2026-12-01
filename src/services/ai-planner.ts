@@ -1567,6 +1567,26 @@ function normalizeBillDate(value: string, fallback: string) {
   return fallback;
 }
 
+function toBillScanResult(
+  output: z.infer<typeof aiBillScanModelSchema>,
+  fallbackCurrency: string,
+  fallbackDate: string,
+): AiBillScanResult {
+  const amount = roundMoney(output.amount);
+  if (!output.isReceipt || amount <= 0) throw new Error("AI_NOT_A_RECEIPT");
+  const rawCurrency = output.currency.trim().toUpperCase();
+  return aiBillScanResultSchema.parse({
+    isReceipt: true,
+    title: output.title.trim() || "Bill",
+    amount,
+    currency: /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : fallbackCurrency,
+    date: normalizeBillDate(output.date, fallbackDate),
+    category: output.category,
+    notes: output.notes.trim(),
+    confidence: output.confidence,
+  });
+}
+
 export async function scanBillImage(input: {
   buffer: Buffer;
   mediaType: string;
@@ -1621,48 +1641,83 @@ export async function scanBillImage(input: {
 
   let output: z.infer<typeof aiBillScanModelSchema> | null = null;
   let lastError: unknown = null;
-  let transient = false;
+  let sawTransient = false;
 
-  for (const candidate of candidates) {
-    try {
-      const result = await generateText({
-        model: candidate.model,
-        maxRetries: 0,
-        maxOutputTokens: 1500,
-        abortSignal: AbortSignal.timeout(20_000),
-        providerOptions:
-          candidate.provider === "google"
-            ? { google: { thinkingConfig: { thinkingLevel: "minimal" } } }
-            : undefined,
-        output: Output.object({ schema: aiBillScanModelSchema }),
-        messages,
-      });
-      if (result.output) {
-        output = result.output;
-        break;
+  for (let round = 0; round < 2 && !output; round += 1) {
+    const roundCandidates = round === 0 ? candidates : candidates.slice(0, 2);
+    for (const candidate of roundCandidates) {
+      try {
+        const result = await generateText({
+          model: candidate.model,
+          maxRetries: 0,
+          maxOutputTokens: 1500,
+          abortSignal: AbortSignal.timeout(12_000),
+          providerOptions:
+            candidate.provider === "google"
+              ? { google: { thinkingConfig: { thinkingLevel: "minimal" } } }
+              : undefined,
+          output: Output.object({ schema: aiBillScanModelSchema }),
+          messages,
+        });
+        if (result.output) {
+          output = result.output;
+          break;
+        }
+      } catch (error) {
+        lastError = error;
+        if (isTransientAiError(error)) sawTransient = true;
+        console.error(
+          "Bill scan attempt failed:",
+          candidate.modelId,
+          error instanceof Error ? error.message : error,
+        );
       }
-    } catch (error) {
-      lastError = error;
-      transient = isTransientAiError(error);
+    }
+    if (!output && round === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
     }
   }
 
   if (!output) {
-    if (transient) throw new Error("AI_BUSY");
+    if (sawTransient) throw new Error("AI_BUSY");
     throw lastError ?? new Error("The AI could not read this image.");
   }
-  const amount = roundMoney(output.amount);
-  if (!output.isReceipt || amount <= 0) throw new Error("AI_NOT_A_RECEIPT");
 
-  const rawCurrency = output.currency.trim().toUpperCase();
-  return aiBillScanResultSchema.parse({
-    isReceipt: true,
-    title: output.title.trim() || "Bill",
-    amount,
-    currency: /^[A-Z]{3}$/.test(rawCurrency) ? rawCurrency : fallbackCurrency,
-    date: normalizeBillDate(output.date, startKey),
-    category: output.category,
-    notes: output.notes.trim(),
-    confidence: output.confidence,
+  return toBillScanResult(output, fallbackCurrency, startKey);
+}
+
+export async function parseBillText(input: {
+  text: string;
+  tripId: string;
+}): Promise<AiBillScanResult> {
+  const trip = await prisma.trip.findUnique({
+    where: { id: input.tripId },
+    select: { startDate: true, localCurrency: true },
   });
+  if (!trip) throw new Error("Trip not found");
+
+  const startKey = dateOnly(trip.startDate);
+  const fallbackCurrency = trip.localCurrency ?? "MYR";
+
+  const output = (await generateStructured({
+    schema: aiBillScanModelSchema,
+    maxOutputTokens: 1200,
+    system: [
+      "You read text copied from a bill, receipt or expense.",
+      "Extract the merchant or short description, the total actually paid, currency, date and best category.",
+      "Categories: TRANSPORT (flights, taxis, fuel, parking), ACCOMMODATION (hotels, rentals), FOOD (meals, cafes, groceries), ACTIVITIES (tickets, tours, entrance fees), SHOPPING (souvenirs, gifts), OTHER (visa, insurance, misc).",
+      "Use the total paid, not a subtotal or a single tax line.",
+      "Use a 3-letter uppercase currency code. If the currency is not visible, use " +
+        fallbackCurrency +
+        ".",
+      "Return the date as YYYY-MM-DD. If the date is unreadable, use " +
+        startKey +
+        ".",
+      "Set isReceipt=false if the text is not a bill or receipt.",
+      "Every field is required; use an empty string for notes when unknown.",
+    ].join(" "),
+    prompt: `Bill text:\n${input.text}`,
+  })) as z.infer<typeof aiBillScanModelSchema>;
+
+  return toBillScanResult(output, fallbackCurrency, startKey);
 }

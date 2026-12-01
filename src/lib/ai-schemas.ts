@@ -205,6 +205,10 @@ export const aiApplyExpenseSuggestionSchema = z.object({
   expenses: z.array(aiDraftExpenseSchema).min(1).max(40),
 });
 
+export const aiBillTextRequestSchema = z.object({
+  text: z.string().trim().min(5).max(4000),
+});
+
 export const aiBillScanResultSchema = z.object({
   isReceipt: z.boolean(),
   title: z.string().trim().max(140),
