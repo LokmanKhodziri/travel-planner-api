@@ -20,7 +20,7 @@ type AiProvider = "gateway" | "google" | "openai" | "groq" | "anthropic";
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
-  google: "gemini-3.1-flash-lite-preview",
+  google: "gemini-3.1-flash-lite",
   openai: "gpt-4o-mini",
   groq: "openai/gpt-oss-20b",
   anthropic: "claude-haiku-4.5",
@@ -82,12 +82,12 @@ function resolveModel() {
 
 // Gemini's free tier is capacity-constrained; try healthier models in order.
 const GOOGLE_FALLBACK_MODELS = [
-  "gemini-3.1-flash-lite-preview",
   "gemini-3.1-flash-lite",
   "gemini-3.8-flash",
   "gemini-3.7-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash",
+  "gemini-3.1-flash-lite-preview",
   "gemini-3-flash-preview",
 ];
 
