@@ -165,6 +165,7 @@ accept an optional access token so they can include the viewer's follow state.
 | `POST` | `/api/users/:username/report` | Privately report a traveler (`reason`, optional `details`) |
 | `GET` | `/api/users/:username/trips` | Plans the owner shared with followers; requires a follow (self always allowed) |
 | `GET` | `/api/users/:username/trips/:tripId` | Read-only follower itinerary; excludes expenses, budgets and suggestions |
+| `POST` | `/api/users/:username/trips/:tripId/copy` | Copy a follower-shared plan into the viewer's account as a private trip |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can

@@ -4,9 +4,19 @@ import {
   requireAuth,
   type AuthRequest,
 } from "../middleware/auth.js";
-import { followLimit, blockLimit, reportLimit, userSearchLimit } from "../middleware/rate-limit.js";
+import {
+  blockLimit,
+  duplicateTripLimit,
+  followLimit,
+  reportLimit,
+  userSearchLimit,
+} from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
 import { normalizeUsername } from "../lib/username.js";
+import {
+  createTripCopy,
+  duplicateTripInclude,
+} from "../lib/duplicate-trip.js";
 import { parseBody, reportUserSchema } from "../lib/validation.js";
 
 const router = Router();
@@ -475,6 +485,66 @@ router.get(
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to load shared plan" });
+    }
+  },
+);
+
+// POST /api/users/:username/trips/:tripId/copy – copy a follower-shared plan.
+router.post(
+  "/:username/trips/:tripId/copy",
+  requireAuth,
+  duplicateTripLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (
+        req.user!.id !== user.id &&
+        (await isBlockedBetween(req.user!.id, user.id))
+      ) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      if (req.user!.id !== user.id) {
+        const follows = await prisma.follow.findUnique({
+          where: {
+            followerId_followingId: {
+              followerId: req.user!.id,
+              followingId: user.id,
+            },
+          },
+          select: { followerId: true },
+        });
+        if (!follows) {
+          res.status(404).json({ error: "Trip not found" });
+          return;
+        }
+      }
+
+      const source = await prisma.trip.findFirst({
+        where: {
+          id: req.params.tripId as string,
+          userId: user.id,
+          visibility: "FOLLOWERS",
+        },
+        include: duplicateTripInclude,
+      });
+      if (!source) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      const duplicate = await createTripCopy(source, req.user!.id);
+      res.status(201).json(duplicate);
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to copy the trip" });
     }
   },
 );
