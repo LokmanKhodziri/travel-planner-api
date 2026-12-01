@@ -143,7 +143,12 @@ router.post("/trip-draft/budget", aiLimit, async (req: AuthRequest, res) => {
       travelers: body.travelers,
       notes: body.notes,
     });
-    res.json({ plan: result });
+    // Keep the pre-plan fields for older deployed web clients.
+    res.json({
+      plan: result,
+      budget: result.budget,
+      expenses: result.expenses,
+    });
   } catch (e) {
     handleAiError(res, e);
   }
