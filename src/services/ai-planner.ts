@@ -1083,7 +1083,7 @@ function normalizeBudgetPlan(
 
   const adviceSentences = output.advice
     .trim()
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?])\s+(?=[A-Z"(])/)
     .map((sentence) => sentence.trim())
     .filter(Boolean);
   if (
