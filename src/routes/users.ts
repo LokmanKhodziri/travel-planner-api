@@ -365,6 +365,61 @@ router.get(
   },
 );
 
+// DELETE /api/users/followers/:username – remove someone from your followers.
+router.delete(
+  "/followers/:username",
+  requireAuth,
+  followLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const follower = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!follower) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+
+      await prisma.follow.deleteMany({
+        where: {
+          followerId: follower.id,
+          followingId: req.user!.id,
+        },
+      });
+
+      try {
+        await Promise.all([
+          prisma.notification.deleteMany({
+            where: {
+              userId: req.user!.id,
+              actorId: follower.id,
+              type: "FOLLOW",
+            },
+          }),
+          // They should not keep links to plans shared with followers.
+          prisma.notification.deleteMany({
+            where: {
+              userId: follower.id,
+              actorId: req.user!.id,
+              type: "TRIP_SHARED",
+            },
+          }),
+        ]);
+      } catch (notificationError) {
+        console.error("Failed to clean follower notifications:", notificationError);
+      }
+
+      const followers = await prisma.follow.count({
+        where: { followingId: req.user!.id },
+      });
+      res.json({ removed: true, followers });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to remove follower" });
+    }
+  },
+);
+
 // GET /api/users/:username – public profile, optionally enriched for viewers.
 router.get("/:username", optionalAuth, async (req: AuthRequest, res) => {
   try {
