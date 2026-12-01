@@ -733,6 +733,7 @@ async function main() {
         destinationLat: trip.locations[0]?.lat ?? null,
         destinationLng: trip.locations[0]?.lng ?? null,
         userId: admin.id,
+        members: { create: { userId: admin.id, role: "OWNER" } },
         locations: {
           create: trip.locations.map((location, order) => ({
             locationTitle: location.title,
