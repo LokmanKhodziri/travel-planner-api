@@ -95,10 +95,12 @@ export const aiApplyRevisionSchema = z.object({
 // Simplified schemas sent to the model. Some providers (notably Gemini) reject
 // regex, length and array-size constraints as "too many states", so the model
 // schema stays permissive and the strict schemas above validate the result.
+// Every field is required because some providers (Groq/OpenAI structured
+// outputs) reject optional properties. Use an empty string for "not set".
 const modelActivitySchema = z.object({
   title: z.string(),
-  description: z.string().nullable().optional(),
-  address: z.string().nullable().optional(),
+  description: z.string(),
+  address: z.string(),
   startTime: z.string(),
   endTime: z.string(),
 });
@@ -106,7 +108,7 @@ const modelActivitySchema = z.object({
 export const aiTripDraftModelSchema = z.object({
   title: z.string(),
   description: z.string(),
-  destinationCity: z.string().nullable().optional(),
+  destinationCity: z.string(),
   currency: z.string(),
   startDate: z.string(),
   endDate: z.string(),
@@ -130,13 +132,13 @@ export const aiItineraryRevisionModelSchema = z.object({
   operations: z.array(
     z.object({
       type: z.enum(["add_activity", "update_activity", "delete_activity"]),
-      date: z.string().nullable().optional(),
-      activityId: z.string().nullable().optional(),
-      title: z.string().nullable().optional(),
-      description: z.string().nullable().optional(),
-      address: z.string().nullable().optional(),
-      startTime: z.string().nullable().optional(),
-      endTime: z.string().nullable().optional(),
+      date: z.string(),
+      activityId: z.string(),
+      title: z.string(),
+      description: z.string(),
+      address: z.string(),
+      startTime: z.string(),
+      endTime: z.string(),
     }),
   ),
 });

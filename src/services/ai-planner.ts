@@ -97,8 +97,7 @@ const GOOGLE_FALLBACK_MODELS = [
 const GROQ_FALLBACK_MODELS = [
   "openai/gpt-oss-20b",
   "openai/gpt-oss-120b",
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "llama-3.1-8b-instant",
+  "qwen/qwen3.8-27b",
 ];
 
 function modelCandidates() {
@@ -295,9 +294,23 @@ export async function generateTripDraft(input: {
   });
 
   if (!output) throw new Error("The AI did not return an itinerary.");
+  // Providers return "" for unset fields; convert those before strict validation.
+  const raw = output as z.infer<typeof aiTripDraftModelSchema>;
+  const cleaned = {
+    ...raw,
+    destinationCity: raw.destinationCity.trim() || null,
+    days: raw.days.map((day) => ({
+      ...day,
+      activities: day.activities.map((activity) => ({
+        ...activity,
+        description: activity.description.trim() || null,
+        address: activity.address.trim() || null,
+      })),
+    })),
+  };
   // normalizeDraft repairs ordering/casing and then validates with the strict schema.
   return normalizeDraft({
-    draft: output as AiTripDraft,
+    draft: cleaned as AiTripDraft,
     startDate: input.startDate,
     endDate: input.endDate,
   });
@@ -421,6 +434,8 @@ export async function generateItineraryRevision(input: {
       "Do not modify locations, expenses, photos or sharing settings.",
       "Keep every activity within the trip dates and use 24-hour times.",
       "Prefer the smallest set of operations that satisfies the request.",
+      "Use add_activity for anything new, update_activity only to change an existing item, and delete_activity to remove one.",
+      "Every operation must include all fields. Use an empty string for fields that do not apply or should stay unchanged.",
     ].join(" "),
     prompt: [
       `Trip: ${trip.title}`,
@@ -439,15 +454,15 @@ export async function generateItineraryRevision(input: {
   // The model may return explicit nulls for fields that are optional in the
   // strict discriminated union; drop those before validating.
   const operations = output.operations.map((operation) => {
-    const cleaned: Record<string, unknown> = { ...operation };
-    for (const key of [
-      "date",
-      "activityId",
-      "title",
-      "startTime",
-      "endTime",
-    ]) {
-      if (cleaned[key] === null) delete cleaned[key];
+    const cleaned: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(operation)) {
+      if (key === "type") {
+        cleaned.type = value;
+        continue;
+      }
+      if (typeof value === "string" && value.trim() !== "") {
+        cleaned[key] = value;
+      }
     }
     return cleaned;
   });
