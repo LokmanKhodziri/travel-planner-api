@@ -28,6 +28,7 @@ import {
   generateTripClarification,
   generateTripDraft,
   parseBillText,
+  BUDGET_TIERS,
   scanBillImage,
 } from "../services/ai-planner.js";
 
@@ -38,6 +39,16 @@ router.use(requireAuth);
 router.get("/status", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.json({ configured: aiConfigured(), model: aiModelName() });
+});
+
+router.get("/budget-tiers", (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.json({
+    tiers: Object.entries(BUDGET_TIERS).map(([id, tier]) => ({
+      id,
+      ...tier,
+    })),
+  });
 });
 
 function aiUnavailable(res: import("express").Response) {
@@ -126,10 +137,13 @@ router.post("/trip-draft/budget", aiLimit, async (req: AuthRequest, res) => {
   try {
     const result = await estimateDraftBudget({
       draft: body.draft,
+      totalBudget: body.totalBudget,
+      budgetPeriod: body.budgetPeriod,
+      style: body.style,
       travelers: body.travelers,
       notes: body.notes,
     });
-    res.json(result);
+    res.json({ plan: result });
   } catch (e) {
     handleAiError(res, e);
   }
@@ -244,8 +258,11 @@ router.post(
     try {
       const suggestion = await generateExpenseSuggestion({
         tripId: trip.id,
+        totalBudget: body.totalBudget,
+        budgetPeriod: body.budgetPeriod,
         travelers: body.travelers,
         style: body.style,
+        currency: body.currency,
         notes: body.notes,
       });
       res.json({ suggestion });

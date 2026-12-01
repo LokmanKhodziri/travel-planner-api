@@ -1,6 +1,7 @@
 import "dotenv/config";
 import tzlookup from "tz-lookup";
 import { prisma } from "../src/lib/prisma.js";
+import { centroid, pickModeTimeZone } from "../src/lib/trip-timezone.js";
 
 const trips = await prisma.trip.findMany({
   where: { timeZone: null },
@@ -8,30 +9,52 @@ const trips = await prisma.trip.findMany({
     id: true,
     destinationLat: true,
     destinationLng: true,
-    locations: { select: { latitude: true, longitude: true }, take: 1 },
+    locations: { select: { latitude: true, longitude: true } },
   },
 });
 
 let updated = 0;
 for (const trip of trips) {
-  const first = trip.locations[0];
-  const coords =
-    first ??
-    (trip.destinationLat != null && trip.destinationLng != null
-      ? { latitude: trip.destinationLat, longitude: trip.destinationLng }
-      : null);
-  if (!coords) continue;
-  try {
-    const zone = tzlookup(coords.latitude, coords.longitude);
-    new Intl.DateTimeFormat("en-US", { timeZone: zone }).format();
-    await prisma.trip.update({
-      where: { id: trip.id },
-      data: { timeZone: zone },
-    });
-    updated += 1;
-  } catch {
-    // Leave trips without a reliable timezone untouched.
-  }
+  const locatedZones = trip.locations
+    .map((location) => {
+      try {
+        const zone = tzlookup(location.latitude, location.longitude);
+        new Intl.DateTimeFormat("en-US", { timeZone: zone }).format();
+        return { location, zone };
+      } catch {
+        return null;
+      }
+    })
+    .filter(
+      (item): item is { location: (typeof trip.locations)[number]; zone: string } =>
+        Boolean(item),
+    );
+
+  const mode = pickModeTimeZone(locatedZones.map((item) => item.zone));
+  const zone =
+    mode && mode.count >= 2
+      ? mode.zone
+      : (locatedZones[0]?.zone ?? null);
+  if (!zone) continue;
+
+  const inliers = locatedZones
+    .filter((item) => item.zone === zone)
+    .map((item) => item.location);
+  const point = centroid(inliers.length > 0 ? inliers : trip.locations);
+
+  await prisma.trip.update({
+    where: { id: trip.id },
+    data: {
+      timeZone: zone,
+      ...(point
+        ? {
+            destinationLat: point.latitude,
+            destinationLng: point.longitude,
+          }
+        : {}),
+    },
+  });
+  updated += 1;
 }
 
 console.log(`Backfilled ${updated} of ${trips.length} trips.`);

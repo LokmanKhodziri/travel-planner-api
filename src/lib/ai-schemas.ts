@@ -5,6 +5,8 @@ const timeString = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a valid 24-hour HH:MM time");
 
+export const budgetTierSchema = z.enum(["budget", "comfort", "luxury"]);
+
 export const expenseCategorySchema = z.enum([
   "TRANSPORT",
   "ACCOMMODATION",
@@ -131,12 +133,6 @@ export const aiTripClarifySchema = z.object({
   readyToPlan: z.boolean(),
 });
 
-export const aiDraftBudgetRequestSchema = z.object({
-  draft: aiTripDraftSchema,
-  travelers: z.coerce.number().int().min(1).max(20).optional(),
-  notes: z.string().trim().max(500).optional(),
-});
-
 export const aiApplyTripDraftSchema = z.object({
   draft: aiTripDraftSchema,
   prompt: z.string().trim().max(4000).optional(),
@@ -197,17 +193,48 @@ export const aiApplyRevisionSchema = z.object({
   memoryNotes: z.array(z.string().trim().min(1).max(160)).max(5).optional(),
 });
 
-export const aiExpenseSuggestionRequestSchema = z.object({
+export const aiBudgetRequestSchema = z.object({
+  totalBudget: z.coerce.number().min(1).max(1_000_000_000).optional(),
+  budgetPeriod: z.enum(["trip", "day"]).optional(),
   travelers: z.coerce.number().int().min(1).max(50).optional(),
-  style: z.enum(["budget", "comfort", "luxury"]).optional(),
+  style: budgetTierSchema.optional(),
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/)
+    .transform((value) => value.toUpperCase())
+    .optional(),
   notes: z.string().trim().max(500).optional(),
 });
 
-export const aiExpenseSuggestionSchema = z.object({
-  summary: z.string().trim().min(1).max(600),
-  budget: aiDraftBudgetSchema,
-  expenses: z.array(aiDraftExpenseSchema).min(1).max(40),
+export const aiExpenseSuggestionRequestSchema = aiBudgetRequestSchema;
+
+export const aiDraftBudgetRequestSchema = aiBudgetRequestSchema.extend({
+  draft: aiTripDraftSchema,
 });
+
+export const aiDayAllocationSchema = z.object({
+  date: dateString,
+  amount: z.number().min(0).max(1_000_000_000),
+  focus: z.string().trim().max(200),
+  transport: z.string().trim().max(240),
+  notes: z.string().trim().max(300).nullable().optional(),
+});
+
+export const aiBudgetPlanSchema = z.object({
+  summary: z.string().trim().min(1).max(600),
+  tier: budgetTierSchema,
+  tierNotes: z.string().trim().min(1).max(700),
+  totalBudget: z.number().min(0).max(1_000_000_000),
+  budget: aiDraftBudgetSchema,
+  dayAllocations: z.array(aiDayAllocationSchema).min(1).max(21),
+  expenses: z.array(aiDraftExpenseSchema).max(60),
+  warnings: z.array(z.string().trim().max(500)).max(5),
+  suggestions: z.array(z.string().trim().max(500)).max(5),
+});
+
+// Backwards-compatible alias for callers that still use the old name.
+export const aiExpenseSuggestionSchema = aiBudgetPlanSchema;
 
 export const aiApplyExpenseSuggestionSchema = z.object({
   budget: aiDraftBudgetSchema,
@@ -287,15 +314,39 @@ export const aiTripDraftModelSchema = z.object({
   ),
 });
 
-export const aiBudgetEstimateModelSchema = z.object({
-  budget: modelBudgetSchema,
-  expenses: z.array(modelExpenseSchema),
+const modelDayAllocationSchema = z.object({
+  date: z.string(),
+  amount: z.number(),
+  focus: z.string(),
+  transport: z.string(),
+  notes: z.string(),
 });
 
-export const aiBudgetEstimateSchema = z.object({
-  budget: aiDraftBudgetSchema,
-  expenses: z.array(aiDraftExpenseSchema).max(40),
+export const aiBudgetCoreModelSchema = z.object({
+  budget: modelBudgetSchema,
+  expenses: z.array(modelExpenseSchema),
+  advice: z.string(),
 });
+
+export const aiBudgetCoreSchema = z.object({
+  budget: aiDraftBudgetSchema,
+  expenses: z.array(aiDraftExpenseSchema).max(60),
+  advice: z.string().trim().max(800),
+});
+
+export const aiBudgetPlanModelSchema = z.object({
+  summary: z.string(),
+  tier: budgetTierSchema,
+  tierNotes: z.string(),
+  totalBudget: z.number(),
+  budget: modelBudgetSchema,
+  dayAllocations: z.array(modelDayAllocationSchema),
+  expenses: z.array(modelExpenseSchema),
+  warnings: z.array(z.string()),
+  suggestions: z.array(z.string()),
+});
+
+export const aiBudgetEstimateModelSchema = aiBudgetPlanModelSchema;
 
 export const aiItineraryRevisionModelSchema = z.object({
   summary: z.string(),
@@ -344,11 +395,7 @@ export const aiTripClarifyModelSchema = z.object({
   readyToPlan: z.boolean(),
 });
 
-export const aiExpenseSuggestionModelSchema = z.object({
-  summary: z.string(),
-  budget: modelBudgetSchema,
-  expenses: z.array(modelExpenseSchema),
-});
+export const aiExpenseSuggestionModelSchema = aiBudgetPlanModelSchema;
 
 export const aiBillScanModelSchema = z.object({
   isReceipt: z.boolean(),
@@ -366,7 +413,9 @@ export type AiTripClarify = z.infer<typeof aiTripClarifySchema>;
 export type AiDraftActivity = z.infer<typeof aiDraftActivitySchema>;
 export type AiDraftBudget = z.infer<typeof aiDraftBudgetSchema>;
 export type AiDraftExpense = z.infer<typeof aiDraftExpenseSchema>;
-export type AiExpenseSuggestion = z.infer<typeof aiExpenseSuggestionSchema>;
+export type AiBudgetPlan = z.infer<typeof aiBudgetPlanSchema>;
+export type AiDayAllocation = z.infer<typeof aiDayAllocationSchema>;
+export type AiExpenseSuggestion = AiBudgetPlan;
 export type AiBillScanResult = z.infer<typeof aiBillScanResultSchema>;
 export type AiRevisionOperation = z.infer<typeof aiRevisionOperationSchema>;
 export type AiItineraryRevision = z.infer<typeof aiItineraryRevisionSchema>;

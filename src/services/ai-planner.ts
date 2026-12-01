@@ -8,6 +8,11 @@ import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
+import {
+  centroid,
+  pickModeTimeZone,
+  validTimeZone,
+} from "../lib/trip-timezone.js";
 import { CACHE_TTL_MS, cached } from "../lib/ttl-cache.js";
 import { getPrayerTimings } from "./aladhan.js";
 import { geocodeAddress } from "./geocode.js";
@@ -21,6 +26,8 @@ import {
   aiBillScanModelSchema,
   aiBillScanResultSchema,
   aiBudgetEstimateModelSchema,
+  aiBudgetCoreModelSchema,
+  aiBudgetPlanSchema,
   aiExpenseSuggestionModelSchema,
   aiExpenseSuggestionSchema,
   aiItineraryRevisionModelSchema,
@@ -30,6 +37,7 @@ import {
   aiTripDraftModelSchema,
   aiTripDraftSchema,
   type AiBillScanResult,
+  type AiBudgetPlan,
   type AiDraftActivity,
   type AiDraftBudget,
   type AiDraftExpense,
@@ -47,6 +55,41 @@ function aiCacheKey(scope: string, value: unknown) {
     .update(JSON.stringify(value))
     .digest("hex")}`;
 }
+
+export const BUDGET_TIERS = {
+  budget: {
+    label: "Budget",
+    transport:
+      "Public transport, walking and short ride-hailing (Grab/Gojek). Up to 1-2 budget flights; overnight buses or trains where sensible.",
+    transportShort: "Public transport, walking and short Grab rides",
+    accommodation: "Hostels, guesthouses or simple 2-3 star stays.",
+    food: "Halal street food, local eateries and groceries.",
+    activities:
+      "Free or low-cost attractions, self-guided walks and one paid highlight.",
+  },
+  comfort: {
+    label: "Comfort",
+    transport:
+      "Rental car or private transfers on some days; high-speed rail or domestic flights where they save time; metro and taxi mix.",
+    transportShort: "Metro/taxi mix; car or train for longer hops",
+    accommodation: "4-star hotels or good boutique stays near transport.",
+    food: "Mid-range halal restaurants and a few nice dinners.",
+    activities:
+      "Paid attractions, a guided tour and one special experience.",
+  },
+  luxury: {
+    label: "Luxury",
+    transport:
+      "Private drivers, premium transfers and business-class flights where available.",
+    transportShort: "Private driver and premium transfers",
+    accommodation: "5-star hotels or luxury villas.",
+    food: "Fine dining and premium halal restaurants.",
+    activities:
+      "Private tours, premium experiences and flexible scheduling.",
+  },
+} as const;
+
+export type BudgetTierId = keyof typeof BUDGET_TIERS;
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
@@ -420,10 +463,11 @@ async function resolveTripTimeZone(trip: {
 }) {
   if (trip.timeZone) return trip.timeZone;
 
-  const firstLocation = trip.locations?.[0];
-  let zone = firstLocation
-    ? timeZoneForCoords(firstLocation.latitude, firstLocation.longitude)
-    : null;
+  const locatedZones = (trip.locations ?? [])
+    .map((location) => timeZoneForCoords(location.latitude, location.longitude))
+    .filter((zone): zone is string => Boolean(zone));
+  const mode = pickModeTimeZone(locatedZones);
+  let zone = mode && mode.count >= 2 ? mode.zone : null;
   if (!zone && trip.destinationLat != null && trip.destinationLng != null) {
     zone = timeZoneForCoords(trip.destinationLat, trip.destinationLng);
   }
@@ -437,9 +481,21 @@ async function resolveTripTimeZone(trip: {
   }
 
   const resolved = zone ?? "UTC";
+  const inliers = (trip.locations ?? []).filter((location) => {
+    return timeZoneForCoords(location.latitude, location.longitude) === resolved;
+  });
+  const destinationPoint = centroid(inliers.length > 0 ? inliers : trip.locations ?? []);
   await prisma.trip.update({
     where: { id: trip.id },
-    data: { timeZone: resolved },
+    data: {
+      timeZone: resolved,
+      ...(destinationPoint
+        ? {
+            destinationLat: destinationPoint.latitude,
+            destinationLng: destinationPoint.longitude,
+          }
+        : {}),
+    },
   });
   return resolved;
 }
@@ -716,67 +772,380 @@ async function loadVerifiedPlaces(destination: string) {
   }
 }
 
-async function generateBudgetEstimate(input: {
+export interface BudgetPlanDay {
+  date: string;
+  activities: { startTime: string; title: string; address?: string | null }[];
+}
+
+export interface BudgetPlanDay {
+  date: string;
+  activities: { startTime: string; title: string; address?: string | null }[];
+}
+
+async function generateBudgetPlan(input: {
   title: string;
-  description: string;
-  destinationCity: string | null;
+  description?: string | null;
+  destinationCity?: string | null;
   currency: string;
   startDate: string;
   endDate: string;
-  days: AiTripDraft["days"];
-  travelers?: number;
+  days: BudgetPlanDay[];
+  travelers: number;
+  style: BudgetTierId;
+  totalBudget?: number;
+  budgetPeriod?: "trip" | "day";
   notes?: string;
-}): Promise<{ budget?: AiDraftBudget; expenses: AiDraftExpense[] }> {
-  const itinerary = input.days
+  existingExpenses?: { title: string; amount: number; category: string; date: string }[];
+  existingBudget?: {
+    totalAmount: number | null;
+    categoryBudgets: unknown;
+  } | null;
+  memory?: TripAiMemory;
+  cacheScope: string;
+}): Promise<AiBudgetPlan> {
+  const days =
+    input.days.length > 0
+      ? input.days
+      : [{ date: input.startDate, activities: [] }];
+  const dayCount = days.length;
+  const requestedTotal = input.totalBudget
+    ? input.budgetPeriod === "day"
+      ? roundMoney(input.totalBudget * dayCount)
+      : roundMoney(input.totalBudget)
+    : undefined;
+  const tier = BUDGET_TIERS[input.style];
+
+  const tierDefinitions = Object.entries(BUDGET_TIERS)
+    .map(
+      ([id, definition]) =>
+        `${id}: Transport — ${definition.transport} Stays — ${definition.accommodation} Food — ${definition.food} Activities — ${definition.activities}`,
+    )
+    .join("\n");
+  const itinerary = days
     .map(
       (day) =>
-        `${day.date}: ${day.activities
-          .map((activity) => `${activity.startTime} ${activity.title}`)
-          .join(", ")}`,
+        `${day.date}: ${
+          day.activities
+            .map(
+              (activity) =>
+                `${activity.startTime} ${activity.title}${
+                  activity.address ? ` (${activity.address})` : ""
+                }`,
+            )
+            .join(", ") || "rest or travel day"
+        }`,
     )
     .join("\n");
 
-  try {
+  const cacheKey = aiCacheKey("budget-plan", {
+    scope: input.cacheScope,
+    title: input.title,
+    destination: input.destinationCity,
+    currency: input.currency,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    days,
+    travelers: input.travelers,
+    style: input.style,
+    totalBudget: input.totalBudget,
+    budgetPeriod: input.budgetPeriod,
+    notes: input.notes,
+    existingExpenses: input.existingExpenses,
+    existingBudget: input.existingBudget,
+    memory: input.memory,
+  });
+
+  return cached(cacheKey, CACHE_TTL_MS.aiBudget, async () => {
     const output = (await generateStructured({
-      schema: aiBudgetEstimateModelSchema,
+      schema: aiBudgetCoreModelSchema,
       scope: "budget",
+      maxOutputTokens: 2500,
       system: [
         "You are Musafir-Go's travel budget planner.",
-        "Estimate a realistic budget and 6-12 itemized expenses in the trip currency.",
-        "Category budgets must sum to the total budget. Expenses must fall within the trip dates.",
-        "Amounts are estimates, not confirmed prices. Use round numbers.",
-        "Respect halal food, prayer and comfort needs. Do not invent bookings.",
-        "Every field is required; use an empty string for notes when there is nothing to add.",
+        "Plan a realistic budget and itemized expenses in the trip currency.",
+        "Tier definitions:",
+        tierDefinitions,
+        `Use the ${input.style} tier for transport, stays, food and activities.`,
+        "If a total budget is given, it is a hard cap: category budgets must sum to it and itemized expenses must not exceed it.",
+        "If the cap cannot cover the tier and itinerary, keep the cap, explain the trade-offs in advice, and suggest cheaper alternatives such as public transport, free attractions, cheaper halal food, fewer flights or a shorter day trip.",
+        "If no total is given, estimate a realistic total for the tier.",
+        "Use 6-12 representative expenses dated within the trip. Amounts are estimates, not confirmed prices.",
+        "Every field is required; use an empty string for advice when there is nothing to add.",
       ].join(" "),
       prompt: [
         `Trip: ${input.title}`,
         `Destination: ${input.destinationCity ?? "unknown"}`,
-        `Dates: ${input.startDate} to ${input.endDate}`,
+        `Dates: ${input.startDate} to ${input.endDate} (${dayCount} days)`,
+        `Travelers: ${input.travelers}`,
+        `Tier: ${input.style} (${tier.label})`,
         `Currency: ${input.currency}`,
-        `Travelers: ${input.travelers ?? 2}`,
-        input.description ? `Description: ${input.description}` : "",
+        requestedTotal
+          ? `Hard budget cap: ${requestedTotal} ${input.currency}${
+              input.budgetPeriod === "day"
+                ? ` (${input.totalBudget} per day x ${dayCount} days)`
+                : ""
+            }.`
+          : "No fixed cap; estimate a realistic total for this tier.",
+        input.description ? `Trip description: ${input.description}` : "",
+        ...memoryPrompt(input.memory ?? {}),
         input.notes ? `Extra request: ${input.notes}` : "",
         "Itinerary:",
         itinerary,
-        "Return a budget and representative expenses.",
+        input.existingBudget?.totalAmount
+          ? `Existing budget: ${input.existingBudget.totalAmount} ${input.currency}.`
+          : "",
+        input.existingExpenses?.length
+          ? `Existing expenses (do not duplicate):\n${input.existingExpenses
+              .map(
+                (expense) =>
+                  `- ${expense.date} ${expense.category} ${expense.amount} ${expense.title}`,
+              )
+              .join("\n")}`
+          : "",
+        "Return the budget, 6-12 expenses and a short advice paragraph.",
       ]
         .filter(Boolean)
         .join("\n"),
-    })) as z.infer<typeof aiBudgetEstimateModelSchema>;
+    })) as z.infer<typeof aiBudgetCoreModelSchema>;
 
-    return normalizeBudgetExpenses({
-      budget: output.budget,
-      expenses: output.expenses.map((expense) => ({
-        ...expense,
-        notes: expense.notes.trim() || null,
-      })),
-      startKey: input.startDate,
-      endKey: input.endDate,
+    return normalizeBudgetPlan(output, {
+      title: input.title,
+      days,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      style: input.style,
+      requestedTotal,
+      currency: input.currency,
+      travelers: input.travelers,
     });
-  } catch (error) {
-    console.error("AI budget estimate failed:", error);
-    return { expenses: [] };
+  });
+}
+
+function normalizeBudgetPlan(
+  output: z.infer<typeof aiBudgetCoreModelSchema>,
+  input: {
+    title: string;
+    days: BudgetPlanDay[];
+    startDate: string;
+    endDate: string;
+    style: BudgetTierId;
+    requestedTotal?: number;
+    currency: string;
+    travelers: number;
+  },
+): AiBudgetPlan {
+  const tier = BUDGET_TIERS[input.style];
+  const days =
+    input.days.length > 0
+      ? input.days
+      : [{ date: input.startDate, activities: [] }];
+
+  const categoryBudgets: Record<string, number> = {};
+  for (const [category, amount] of Object.entries(
+    output.budget.categoryBudgets,
+  )) {
+    const rounded = roundMoney(amount);
+    if (rounded > 0) categoryBudgets[category] = rounded;
   }
+  const categoryTotal = Object.values(categoryBudgets).reduce(
+    (sum, amount) => sum + amount,
+    0,
+  );
+  const expenseTotal = output.expenses.reduce(
+    (sum, expense) => sum + expense.amount,
+    0,
+  );
+  const modelTotal = roundMoney(output.budget.totalAmount);
+  const total = roundMoney(
+    input.requestedTotal ??
+      (modelTotal > 0 ? modelTotal : categoryTotal || expenseTotal),
+  );
+
+  if (Object.keys(categoryBudgets).length > 0 && total > 0) {
+    if (categoryTotal > 0) {
+      const factor = total / categoryTotal;
+      for (const key of Object.keys(categoryBudgets)) {
+        categoryBudgets[key] = roundMoney(categoryBudgets[key] * factor);
+      }
+    }
+    const scaledTotal = Object.values(categoryBudgets).reduce(
+      (sum, amount) => sum + amount,
+      0,
+    );
+    const difference = roundMoney(total - scaledTotal);
+    if (difference !== 0) {
+      const largest = Object.keys(categoryBudgets).reduce((left, right) =>
+        categoryBudgets[left] >= categoryBudgets[right] ? left : right,
+      );
+      categoryBudgets[largest] = roundMoney(
+        categoryBudgets[largest] + difference,
+      );
+    }
+  }
+
+  const dateSet = new Set(days.map((day) => day.date));
+  let expenses = output.expenses
+    .map((expense) => ({
+      ...expense,
+      title: expense.title.trim().slice(0, 140),
+      amount: roundMoney(expense.amount),
+      date: clampDay(expense.date, input.startDate, input.endDate),
+      notes: expense.notes.trim().slice(0, 400) || null,
+    }))
+    .filter((expense) => expense.amount > 0 && dateSet.has(expense.date));
+
+  const warnings: string[] = [];
+  if (total > 0 && expenses.length > 0) {
+    const current = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+    if (current > total) {
+      const factor = total / current;
+      for (const expense of expenses) {
+        expense.amount = roundMoney(expense.amount * factor);
+      }
+      warnings.push(
+        "Itemized expenses were adjusted down to stay inside the budget cap.",
+      );
+    }
+  }
+  if (expenses.length === 0 && total > 0) {
+    expenses = [
+      {
+        title: "General trip budget",
+        category: "OTHER",
+        amount: total,
+        date: input.startDate,
+        notes: "Covers the whole trip",
+      },
+    ];
+  }
+
+  const expenseByDate = new Map<string, number>();
+  for (const expense of expenses) {
+    expenseByDate.set(
+      expense.date,
+      (expenseByDate.get(expense.date) ?? 0) + expense.amount,
+    );
+  }
+  const weights = days.map((day) => {
+    const count = day.activities.length;
+    const dayTrip = day.activities.some((activity) =>
+      /day trip|tour|excursion|hike|volcano|island|safari|theme park|temple|museum/i.test(
+        activity.title,
+      ),
+    );
+    const dayExpense = expenseByDate.get(day.date) ?? 0;
+    return (
+      1 +
+      count * 0.25 +
+      (dayTrip ? 1.5 : 0) +
+      (expenseTotal > 0 ? (dayExpense / expenseTotal) * 2 : 0)
+    );
+  });
+  const weightTotal = weights.reduce((sum, weight) => sum + weight, 0);
+  let remaining = total;
+  const dayAllocations = days.map((day, index) => {
+    const amount =
+      index === days.length - 1
+        ? remaining
+        : roundMoney(total * (weights[index] / weightTotal));
+    remaining = roundMoney(remaining - amount);
+    return {
+      date: day.date,
+      amount,
+      focus:
+        day.activities
+          .slice(0, 2)
+          .map((activity) => activity.title)
+          .join(" · ") || "Rest or travel day",
+      transport: tier.transportShort,
+      notes: null,
+    };
+  });
+
+  if (
+    input.requestedTotal &&
+    modelTotal > 0 &&
+    modelTotal > input.requestedTotal * 1.1
+  ) {
+    warnings.push(
+      `The AI estimate was ${modelTotal} ${input.currency}; your cap is ${input.requestedTotal}. Categories and expenses were scaled to fit.`,
+    );
+  }
+  if (
+    input.requestedTotal &&
+    modelTotal > 0 &&
+    input.requestedTotal < modelTotal * 0.65
+  ) {
+    warnings.push(
+      "This cap is tight for the chosen tier. Consider public transport, free attractions, simpler halal meals or a shorter trip.",
+    );
+  }
+
+  const adviceSentences = output.advice
+    .trim()
+    .split(/(?<=[.!?])\s+(?=[A-Z"(])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  if (
+    input.requestedTotal &&
+    /tight|strictly|cannot|exceed|over budget|insufficient|below the typical|reduce|cut/i.test(
+      output.advice,
+    )
+  ) {
+    const warning = adviceSentences.shift();
+    if (warning) warnings.push(warning.slice(0, 500));
+  }
+
+  const suggestions: string[] = [];
+  suggestions.push(
+    ...adviceSentences.slice(0, 2).map((sentence) => sentence.slice(0, 500)),
+  );
+  if (input.style === "budget") {
+    suggestions.push(
+      "Use walking, public transport and free attractions; keep one paid highlight.",
+    );
+  } else if (input.style === "comfort") {
+    suggestions.push(
+      "Mix metro and taxi with a rental car or train for longer hops.",
+    );
+  } else {
+    suggestions.push(
+      "Book private transfers and premium experiences early.",
+    );
+  }
+  if (
+    input.requestedTotal &&
+    modelTotal > 0 &&
+    modelTotal > input.requestedTotal * 1.1
+  ) {
+    suggestions.push(
+      "To fit the cap, reduce a day trip, choose public transport, or swap one paid tour for a free walk.",
+    );
+  }
+
+  return aiBudgetPlanSchema.parse({
+    summary: `${tier.label} budget for ${input.title}: ${total} ${input.currency} across ${days.length} days.`.slice(
+      0,
+      600,
+    ),
+    tier: input.style,
+    tierNotes: `${tier.label}: ${tier.transport} Stays: ${tier.accommodation} Food: ${tier.food} Activities: ${tier.activities}`.slice(
+      0,
+      700,
+    ),
+    totalBudget: total,
+    budget: {
+      totalAmount: total,
+      categoryBudgets:
+        Object.keys(categoryBudgets).length > 0
+          ? categoryBudgets
+          : undefined,
+    },
+    dayAllocations,
+    expenses,
+    warnings: warnings.slice(0, 5),
+    suggestions: suggestions.slice(0, 5),
+  });
 }
 
 export async function generateTripClarification(input: {
@@ -1087,35 +1456,28 @@ async function generateTripDraftUncached(
 
 export async function estimateDraftBudget(input: {
   draft: AiTripDraft;
+  totalBudget?: number;
+  budgetPeriod?: "trip" | "day";
+  style?: BudgetTierId;
   travelers?: number;
   notes?: string;
-}): Promise<{ budget: AiDraftBudget; expenses: AiDraftExpense[] }> {
+}): Promise<AiBudgetPlan> {
   const draft = normalizeDraft({ draft: input.draft });
-  return cached(
-    aiCacheKey("budget", {
-      draft,
-      travelers: input.travelers,
-      notes: input.notes,
-    }),
-    CACHE_TTL_MS.aiBudget,
-    async () => {
-      const estimate = await generateBudgetEstimate({
-        title: draft.title,
-        description: draft.description,
-        destinationCity: draft.destinationCity ?? null,
-        currency: draft.currency,
-        startDate: draft.startDate,
-        endDate: draft.endDate,
-        days: draft.days,
-        travelers: input.travelers,
-        notes: input.notes,
-      });
-      if (!estimate.budget || estimate.expenses.length === 0) {
-        throw new Error("The AI did not return a budget.");
-      }
-      return { budget: estimate.budget, expenses: estimate.expenses };
-    },
-  );
+  return generateBudgetPlan({
+    title: draft.title,
+    description: draft.description,
+    destinationCity: draft.destinationCity ?? null,
+    currency: draft.currency,
+    startDate: draft.startDate,
+    endDate: draft.endDate,
+    days: draft.days,
+    travelers: input.travelers ?? 2,
+    style: input.style ?? "comfort",
+    totalBudget: input.totalBudget,
+    budgetPeriod: input.budgetPeriod,
+    notes: input.notes,
+    cacheScope: "draft",
+  });
 }
 
 export async function createTripFromDraft(
@@ -1156,18 +1518,24 @@ export async function createTripFromDraft(
     )
   ).filter((place): place is NonNullable<typeof place> => Boolean(place));
 
-  const firstLocation = locations[0];
-  let timeZone = firstLocation
-    ? timeZoneForCoords(firstLocation.latitude, firstLocation.longitude)
-    : null;
-  if (!timeZone && normalized.timeZone) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: normalized.timeZone }).format();
-      timeZone = normalized.timeZone;
-    } catch {
-      timeZone = null;
-    }
-  }
+  // A single badly geocoded stop must not decide the whole trip's clock.
+  // Most stops agreeing on a zone is a much stronger signal than the first
+  // address in the itinerary.
+  const locatedZones = locations
+    .map((location) => ({
+      location,
+      zone: timeZoneForCoords(location.latitude, location.longitude),
+    }))
+    .filter(
+      (item): item is { location: (typeof locations)[number]; zone: string } =>
+        Boolean(item.zone),
+    );
+
+  const mode = pickModeTimeZone(locatedZones.map((item) => item.zone));
+  const preferredZone = validTimeZone(normalized.timeZone);
+  let timeZone =
+    mode && mode.count >= 2 ? mode.zone : (preferredZone ?? mode?.zone ?? null);
+
   if (!timeZone && normalized.destinationCity) {
     try {
       const geocoded = await geocodeAddress(normalized.destinationCity);
@@ -1177,6 +1545,13 @@ export async function createTripFromDraft(
     }
   }
   const resolvedTimeZone = timeZone ?? "UTC";
+
+  // Keep the destination near the stops that agree with the trip zone so
+  // prayer times and nearby search do not follow an outlier geocode.
+  const inliers = locatedZones
+    .filter((item) => item.zone === resolvedTimeZone)
+    .map((item) => item.location);
+  const destinationPoint = centroid(inliers.length > 0 ? inliers : locations);
 
   const activities = normalized.days.flatMap((day) =>
     day.activities.map((activity) => ({
@@ -1198,6 +1573,8 @@ export async function createTripFromDraft(
       startDate,
       endDate,
       destinationCity: normalized.destinationCity ?? null,
+      destinationLat: destinationPoint?.latitude ?? null,
+      destinationLng: destinationPoint?.longitude ?? null,
       localCurrency: normalized.currency,
       timeZone: resolvedTimeZone,
       aiMemory: seedPrompt
@@ -1509,10 +1886,13 @@ export async function applyRevision(input: {
 
 export async function generateExpenseSuggestion(input: {
   tripId: string;
+  totalBudget?: number;
+  budgetPeriod?: "trip" | "day";
   travelers?: number;
-  style?: "budget" | "comfort" | "luxury";
+  style?: BudgetTierId;
+  currency?: string;
   notes?: string;
-}): Promise<AiExpenseSuggestion> {
+}): Promise<AiBudgetPlan> {
   if (!aiConfigured()) throw new Error("AI_NOT_CONFIGURED");
 
   const trip = await prisma.trip.findUnique({
@@ -1536,7 +1916,13 @@ export async function generateExpenseSuggestion(input: {
         select: { title: true, startTime: true },
       },
       expenses: {
-        select: { title: true, amount: true, category: true, expenseDate: true },
+        select: {
+          title: true,
+          amount: true,
+          category: true,
+          expenseDate: true,
+          currency: true,
+        },
       },
       budget: {
         select: { currency: true, totalAmount: true, categoryBudgets: true },
@@ -1547,90 +1933,70 @@ export async function generateExpenseSuggestion(input: {
 
   const timeZone = await resolveTripTimeZone(trip);
   const memory = readTripMemory(trip.aiMemory);
-  const currency = trip.localCurrency ?? trip.budget?.currency ?? "MYR";
+  const currency =
+    input.currency ?? trip.localCurrency ?? trip.budget?.currency ?? "MYR";
   const startKey = dateOnly(trip.startDate);
   const endKey = dateOnly(trip.endDate);
   const travelers = input.travelers ?? (trip.travelers.length || 1);
   const style = input.style ?? "comfort";
 
-  const itinerary = trip.activities
-    .map(
-      (activity) =>
-        `- ${localDateKey(activity.startTime, timeZone)} ${localTime(activity.startTime, timeZone)} ${activity.title}`,
-    )
-    .join("\n");
-  const existing = trip.expenses
-    .map(
-      (expense) =>
-        `- ${dateOnly(expense.expenseDate)} ${expense.category} ${Number(expense.amount).toFixed(2)} ${expense.title}`,
-    )
-    .join("\n");
-
-  const expenseCacheKey = aiCacheKey("expense", {
-    tripId: input.tripId,
-    style,
-    travelers,
-    notes: input.notes,
-    currency,
-    startKey,
-    endKey,
-    itinerary,
-    existing,
-    memory,
-  });
-  const output = (await cached(
-    expenseCacheKey,
-    CACHE_TTL_MS.aiBudget,
-    () => generateStructured({
-    schema: aiExpenseSuggestionModelSchema,
-    scope: "expense",
-    system: [
-      "You are Musafir-Go's travel budget planner.",
-      "Suggest a realistic budget and itemized expenses for the trip.",
-      "Use the trip currency and round amounts sensibly.",
-      "Category budgets must sum to the total budget.",
-      "Expenses must fall within the trip dates.",
-      "Use 6-12 representative expenses covering transport, accommodation, food, activities, shopping and other.",
-      "Amounts are estimates, not confirmed prices. Do not invent bookings or claim a price is confirmed.",
-      "Respect the traveler's pace, food, prayer and comfort preferences.",
-      "Every field is required; use an empty string for notes when there is nothing to add.",
-    ].join(" "),
-    prompt: [
-      `Trip: ${trip.title}`,
-      `Destination: ${trip.destinationCity ?? "unknown"}`,
-      `Dates: ${startKey} to ${endKey}`,
-      `Travelers: ${travelers}`,
-      `Style: ${style}`,
-      `Currency: ${currency}`,
-      trip.description ? `Trip description: ${trip.description}` : "",
-      ...memoryPrompt(memory),
-      input.notes ? `Extra request: ${input.notes}` : "",
-      "Itinerary:",
-      itinerary || "(no activities yet)",
-      existing ? `Existing expenses (do not duplicate these):\n${existing}` : "",
-      "Return a summary, a budget, and the suggested expenses.",
-    ]
-      .filter(Boolean)
-      .join("\n"),
-  }))) as z.infer<typeof aiExpenseSuggestionModelSchema>;
-
-  const normalized = normalizeBudgetExpenses({
-    budget: output.budget,
-    expenses: output.expenses.map((expense) => ({
-      ...expense,
-      notes: expense.notes.trim() || null,
-    })),
-    startKey,
-    endKey,
-  });
-  if (!normalized.budget || normalized.expenses.length === 0) {
-    throw new Error("The AI did not return any expenses.");
+  const daysByDate = new Map<string, BudgetPlanDay>();
+  const start = new Date(`${startKey}T00:00:00.000Z`);
+  const end = new Date(`${endKey}T00:00:00.000Z`);
+  for (
+    let cursor = new Date(start);
+    cursor <= end;
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  ) {
+    const key = cursor.toISOString().slice(0, 10);
+    daysByDate.set(key, { date: key, activities: [] });
   }
+  for (const activity of trip.activities) {
+    const key = localDateKey(activity.startTime, timeZone);
+    const day = daysByDate.get(key) ?? { date: key, activities: [] };
+    day.activities.push({
+      startTime: localTime(activity.startTime, timeZone),
+      title: activity.title,
+    });
+    daysByDate.set(key, day);
+  }
+  const days = [...daysByDate.values()].sort((left, right) =>
+    left.date.localeCompare(right.date),
+  );
 
-  return aiExpenseSuggestionSchema.parse({
-    summary: output.summary.trim(),
-    budget: normalized.budget,
-    expenses: normalized.expenses,
+  return generateBudgetPlan({
+    title: trip.title,
+    description: trip.description,
+    destinationCity: trip.destinationCity,
+    currency,
+    startDate: startKey,
+    endDate: endKey,
+    days,
+    travelers,
+    style,
+    totalBudget: input.totalBudget,
+    budgetPeriod: input.budgetPeriod,
+    notes: input.notes,
+    existingExpenses: trip.expenses
+      .filter((expense) => expense.currency === currency)
+      .map((expense) => ({
+        title: expense.title,
+        amount: Number(expense.amount),
+        category: expense.category,
+        date: dateOnly(expense.expenseDate),
+      })),
+    existingBudget:
+      trip.budget && trip.budget.currency === currency
+        ? {
+            totalAmount:
+              trip.budget.totalAmount == null
+                ? null
+                : Number(trip.budget.totalAmount),
+            categoryBudgets: trip.budget.categoryBudgets,
+          }
+        : null,
+    memory,
+    cacheScope: `trip:${input.tripId}`,
   });
 }
 
