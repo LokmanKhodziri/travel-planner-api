@@ -189,7 +189,9 @@ duplicate it). Sharing a trip with followers notifies existing followers once pe
 trip, and turning sharing off removes those notifications. Adding a trip member
 creates one trip-invite notification; removing or leaving the trip deletes it.
 Unfollowing removes the matching follow and shared-plan notifications.
-Notifications cascade when either account or the trip is deleted.
+Notifications cascade when either account or the trip is deleted. Users can mute
+new follower, shared-plan or trip-invite alerts from their profile; existing
+notifications are unchanged.
 
 ## Health and observability
 

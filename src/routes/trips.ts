@@ -856,12 +856,19 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
       if (body.visibility === "FOLLOWERS") {
         const followers = await prisma.follow.findMany({
           where: { followingId: trip.userId },
-          select: { followerId: true },
+          select: {
+            follower: {
+              select: { id: true, notifyTripShares: true },
+            },
+          },
         });
-        if (followers.length > 0) {
+        const recipients = followers
+          .filter((row) => row.follower.notifyTripShares)
+          .map((row) => row.follower.id);
+        if (recipients.length > 0) {
           await prisma.notification.createMany({
-            data: followers.map((follower) => ({
-              userId: follower.followerId,
+            data: recipients.map((userId) => ({
+              userId,
               actorId: trip.userId,
               type: "TRIP_SHARED",
               tripId: trip.id,

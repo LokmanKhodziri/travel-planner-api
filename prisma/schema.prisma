@@ -145,6 +145,9 @@ model User {
   timezone                String?
   preferredCurrency       String?
   autoConvertCurrency     Boolean                  @default(false)
+  notifyFollows           Boolean                  @default(true)
+  notifyTripShares        Boolean                  @default(true)
+  notifyTripInvites       Boolean                  @default(true)
   prayerMethod            Int                      @default(2)
   asrSchool               Int                      @default(0)
   highLatitudeRule        Int?

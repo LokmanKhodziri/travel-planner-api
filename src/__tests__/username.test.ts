@@ -50,6 +50,21 @@ test("profile update rejects invalid and reserved usernames", () => {
   );
 });
 
+test("profile notification preferences accept booleans", () => {
+  const parsed = updateProfileSchema.parse({
+    notifyFollows: false,
+    notifyTripShares: false,
+    notifyTripInvites: true,
+  });
+  assert.equal(parsed.notifyFollows, false);
+  assert.equal(parsed.notifyTripShares, false);
+  assert.equal(parsed.notifyTripInvites, true);
+  assert.equal(
+    updateProfileSchema.safeParse({ notifyFollows: "no" }).success,
+    false,
+  );
+});
+
 test("profile discovery can be turned off", () => {
   assert.equal(
     updateProfileSchema.parse({ discoverable: false }).discoverable,

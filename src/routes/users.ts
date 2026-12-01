@@ -514,21 +514,27 @@ router.post(
       });
 
       try {
-        await prisma.notification.upsert({
-          where: {
-            userId_actorId_type: {
+        const recipient = await prisma.user.findUnique({
+          where: { id: user.id },
+          select: { notifyFollows: true },
+        });
+        if (recipient?.notifyFollows) {
+          await prisma.notification.upsert({
+            where: {
+              userId_actorId_type: {
+                userId: user.id,
+                actorId: req.user!.id,
+                type: "FOLLOW",
+              },
+            },
+            create: {
               userId: user.id,
               actorId: req.user!.id,
               type: "FOLLOW",
             },
-          },
-          create: {
-            userId: user.id,
-            actorId: req.user!.id,
-            type: "FOLLOW",
-          },
-          update: {},
-        });
+            update: {},
+          });
+        }
       } catch (notificationError) {
         // Notifications are best-effort; the follow itself must succeed.
         console.error("Failed to create follow notification:", notificationError);

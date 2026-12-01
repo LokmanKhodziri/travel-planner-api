@@ -32,6 +32,9 @@ const userSelect = {
   timezone: true,
   preferredCurrency: true,
   autoConvertCurrency: true,
+  notifyFollows: true,
+  notifyTripShares: true,
+  notifyTripInvites: true,
   prayerMethod: true,
   asrSchool: true,
   highLatitudeRule: true,
@@ -62,6 +65,9 @@ function serializeUser(
     timezone: string | null;
     preferredCurrency: string | null;
     autoConvertCurrency: boolean;
+    notifyFollows: boolean;
+    notifyTripShares: boolean;
+    notifyTripInvites: boolean;
     prayerMethod: number;
     asrSchool: number;
     highLatitudeRule: number | null;
@@ -82,6 +88,9 @@ function serializeUser(
     timezone: user.timezone,
     preferredCurrency: user.preferredCurrency,
     autoConvertCurrency: user.autoConvertCurrency,
+    notifyFollows: user.notifyFollows,
+    notifyTripShares: user.notifyTripShares,
+    notifyTripInvites: user.notifyTripInvites,
     prayerMethod: user.prayerMethod,
     asrSchool: user.asrSchool,
     highLatitudeRule: user.highLatitudeRule,
@@ -165,6 +174,9 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           timezone: true,
           preferredCurrency: true,
           autoConvertCurrency: true,
+          notifyFollows: true,
+          notifyTripShares: true,
+          notifyTripInvites: true,
           prayerMethod: true,
           asrSchool: true,
           highLatitudeRule: true,
@@ -233,6 +245,9 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       timezone?: string | null;
       preferredCurrency?: string | null;
       autoConvertCurrency?: boolean;
+      notifyFollows?: boolean;
+      notifyTripShares?: boolean;
+      notifyTripInvites?: boolean;
       discoverable?: boolean;
       prayerMethod?: number;
       asrSchool?: number;
@@ -273,6 +288,18 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
     if (body.autoConvertCurrency !== undefined) {
       data.autoConvertCurrency = body.autoConvertCurrency;
+    }
+
+    if (body.notifyFollows !== undefined) {
+      data.notifyFollows = body.notifyFollows;
+    }
+
+    if (body.notifyTripShares !== undefined) {
+      data.notifyTripShares = body.notifyTripShares;
+    }
+
+    if (body.notifyTripInvites !== undefined) {
+      data.notifyTripInvites = body.notifyTripInvites;
     }
 
     if (body.discoverable !== undefined) {

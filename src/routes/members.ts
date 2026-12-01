@@ -98,7 +98,14 @@ router.post("/", async (req: AuthRequest, res) => {
           { username: identifier },
         ],
       },
-      select: { id: true, email: true, name: true, image: true, username: true },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        image: true,
+        username: true,
+        notifyTripInvites: true,
+      },
     });
     if (!user) {
       res.status(404).json({
@@ -127,23 +134,25 @@ router.post("/", async (req: AuthRequest, res) => {
     });
 
     try {
-      await prisma.notification.upsert({
-        where: {
-          userId_actorId_type_tripId: {
+      if (user.notifyTripInvites) {
+        await prisma.notification.upsert({
+          where: {
+            userId_actorId_type_tripId: {
+              userId: user.id,
+              actorId: req.user!.id,
+              type: "TRIP_ADDED",
+              tripId: trip.id,
+            },
+          },
+          create: {
             userId: user.id,
             actorId: req.user!.id,
             type: "TRIP_ADDED",
             tripId: trip.id,
           },
-        },
-        create: {
-          userId: user.id,
-          actorId: req.user!.id,
-          type: "TRIP_ADDED",
-          tripId: trip.id,
-        },
-        update: {},
-      });
+          update: {},
+        });
+      }
     } catch (notificationError) {
       // Membership is the source of truth; the notification is best-effort.
       console.error("Failed to create trip-member notification:", notificationError);
