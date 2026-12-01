@@ -8,6 +8,7 @@ import {
   aiApplyRevisionSchema,
   aiApplyTripDraftSchema,
   aiBillTextRequestSchema,
+  aiDraftBudgetRequestSchema,
   aiExpenseSuggestionRequestSchema,
   aiRevisionRequestSchema,
   aiTripClarifyRequestSchema,
@@ -21,6 +22,7 @@ import {
   applyExpenseSuggestion,
   applyRevision,
   createTripFromDraft,
+  estimateDraftBudget,
   generateExpenseSuggestion,
   generateItineraryRevision,
   generateTripClarification,
@@ -112,6 +114,27 @@ router.post("/trip-clarify", aiLimit, async (req: AuthRequest, res) => {
   }
 });
 
+// POST /api/ai/trip-draft/budget – optional budget estimate for a draft.
+router.post("/trip-draft/budget", aiLimit, async (req: AuthRequest, res) => {
+  if (!aiConfigured()) {
+    aiUnavailable(res);
+    return;
+  }
+  const body = parseBody(aiDraftBudgetRequestSchema, req, res);
+  if (!body) return;
+
+  try {
+    const result = await estimateDraftBudget({
+      draft: body.draft,
+      travelers: body.travelers,
+      notes: body.notes,
+    });
+    res.json(result);
+  } catch (e) {
+    handleAiError(res, e);
+  }
+});
+
 // POST /api/ai/trip-draft – generate a previewable itinerary.
 router.post("/trip-draft", aiLimit, async (req: AuthRequest, res) => {
   if (!aiConfigured()) {
@@ -188,6 +211,7 @@ router.post("/trips/:tripId/revise", aiLimit, async (req: AuthRequest, res) => {
     const revision = await generateItineraryRevision({
       tripId: trip.id,
       instruction: body.instruction,
+      variant: body.variant,
     });
     res.json({ revision });
   } catch (e) {
