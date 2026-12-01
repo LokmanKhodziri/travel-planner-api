@@ -22,7 +22,7 @@ const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
   google: "gemini-3.1-flash-lite",
   openai: "gpt-4o-mini",
-  groq: "openai/gpt-oss-20b",
+  groq: "qwen/qwen3.8-27b",
   anthropic: "claude-haiku-4.5",
 };
 
@@ -95,9 +95,9 @@ const GOOGLE_FALLBACK_MODELS = [
 ];
 
 const GROQ_FALLBACK_MODELS = [
+  "qwen/qwen3.8-27b",
   "openai/gpt-oss-20b",
   "openai/gpt-oss-120b",
-  "qwen/qwen3.8-27b",
 ];
 
 function modelCandidates() {
@@ -240,6 +240,13 @@ function normalizeDraft(input: {
     throw new Error("The AI did not return any days inside the selected dates.");
   }
 
+  // When the model chooses the dates, make the trip range match the days it
+  // actually planned instead of leaving an empty multi-week window.
+  if (!input.startDate || !input.endDate) {
+    draft.startDate = draft.days[0].date;
+    draft.endDate = draft.days[draft.days.length - 1].date;
+  }
+
   draft.dateSuggestions = draft.dateSuggestions
     .map((suggestion) => {
       assertDateRange(suggestion.startDate, suggestion.endDate);
@@ -273,6 +280,7 @@ export async function generateTripDraft(input: {
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
       "Use 2-5 activities per day. Include meals and prayer-friendly breaks where they make sense.",
+      "Plan every date from the start date to the end date inclusive, one day object per date.",
       "Use 24-hour times (HH:MM) and ISO dates (YYYY-MM-DD).",
       "Do not invent precise coordinates. Use real venue or district names and addresses when known.",
       "Keep descriptions concise and practical. Never include prices you cannot verify.",
@@ -287,6 +295,7 @@ export async function generateTripDraft(input: {
         ? `Interests: ${input.interests.join(", ")}.`
         : "",
       "Use a 3-letter uppercase currency code for the destination.",
+      "Make the trip start date and end date match the first and last planned day.",
       "Date suggestions must be within the next 12 months and include a short reason.",
     ]
       .filter(Boolean)
