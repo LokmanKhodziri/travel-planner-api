@@ -7,12 +7,19 @@ import { getSmartTravelEstimate } from "../services/distance-matrix.js";
 import { ensureTripLocation } from "../lib/trip-utils.js";
 import { recordTripEvent } from "../lib/trip-events.js";
 import {
+  applyOptimizedDaySchema,
   createActivitySchema,
+  optimizeDaySchema,
   parseBody,
   parseQuery,
   travelTimesQuerySchema,
   updateActivitySchema,
 } from "../lib/validation.js";
+import {
+  dateKeyInTimeZone,
+  optimizeDayRoute,
+  type RouteActivity,
+} from "../services/route-optimizer.js";
 import { EDIT_ROLES, tripMemberFilter } from "../lib/trip-access.js";
 
 const router = Router({ mergeParams: true });
@@ -224,6 +231,183 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to fetch travel times" });
+  }
+});
+
+// POST /api/trips/:tripId/activities/optimize-day – preview an optimized day.
+router.post("/optimize-day", async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.tripId as string;
+    const body = parseBody(optimizeDaySchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: tripId,
+        ...tripMemberFilter(req.user!.id, [...EDIT_ROLES]),
+      },
+      select: { id: true, timeZone: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const timeZone = trip.timeZone ?? "UTC";
+    const activities = await prisma.itineraryActivity.findMany({
+      where: { tripId },
+      orderBy: { startTime: "asc" },
+    });
+    const dayActivities = activities.filter(
+      (activity) => dateKeyInTimeZone(activity.startTime, timeZone) === body.date,
+    );
+    if (dayActivities.length < 2) {
+      res.status(400).json({
+        error: "Add at least two activities to this day before optimizing.",
+      });
+      return;
+    }
+
+    const points: RouteActivity[] = [];
+    for (const activity of dayActivities) {
+      if (activity.latitude != null && activity.longitude != null) {
+        points.push({
+          id: activity.id,
+          title: activity.title,
+          latitude: activity.latitude,
+          longitude: activity.longitude,
+          startTime: activity.startTime,
+          endTime: activity.endTime,
+        });
+        continue;
+      }
+      if (!activity.address) {
+        res.status(400).json({
+          error: `"${activity.title}" needs an address before the route can be optimized.`,
+        });
+        return;
+      }
+      try {
+        const geocoded = await geocodeAddress(activity.address);
+        await prisma.itineraryActivity.update({
+          where: { id: activity.id },
+          data: {
+            latitude: geocoded.latitude,
+            longitude: geocoded.longitude,
+          },
+        });
+        points.push({
+          id: activity.id,
+          title: activity.title,
+          latitude: geocoded.latitude,
+          longitude: geocoded.longitude,
+          startTime: activity.startTime,
+          endTime: activity.endTime,
+        });
+      } catch {
+        res.status(400).json({
+          error: `Could not find "${activity.title}" on the map. Add a more specific address.`,
+        });
+        return;
+      }
+    }
+
+    if (
+      body.startActivityId &&
+      !points.some((point) => point.id === body.startActivityId)
+    ) {
+      res.status(400).json({ error: "The start stop is not on this day." });
+      return;
+    }
+    if (
+      body.endActivityId &&
+      !points.some((point) => point.id === body.endActivityId)
+    ) {
+      res.status(400).json({ error: "The end stop is not on this day." });
+      return;
+    }
+
+    const result = await optimizeDayRoute({
+      activities: points,
+      mode: body.mode ?? "driving",
+      startActivityId: body.startActivityId,
+      endActivityId: body.endActivityId,
+    });
+
+    res.json({
+      date: body.date,
+      mode: body.mode ?? "driving",
+      startActivityId: body.startActivityId ?? points[0].id,
+      endActivityId: body.endActivityId ?? points[points.length - 1].id,
+      ...result,
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to optimize the route" });
+  }
+});
+
+// POST /api/trips/:tripId/activities/optimize-day/apply – save the preview.
+router.post("/optimize-day/apply", async (req: AuthRequest, res) => {
+  try {
+    const tripId = req.params.tripId as string;
+    const body = parseBody(applyOptimizedDaySchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: tripId,
+        ...tripMemberFilter(req.user!.id, [...EDIT_ROLES]),
+      },
+      select: { id: true, timeZone: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const timeZone = trip.timeZone ?? "UTC";
+    const activities = await prisma.itineraryActivity.findMany({
+      where: { tripId },
+      select: { id: true, startTime: true },
+    });
+    const dayIds = new Set(
+      activities
+        .filter(
+          (activity) =>
+            dateKeyInTimeZone(activity.startTime, timeZone) === body.date,
+        )
+        .map((activity) => activity.id),
+    );
+    if (body.activities.some((activity) => !dayIds.has(activity.id))) {
+      res.status(400).json({ error: "One of the stops is not on this day." });
+      return;
+    }
+    if (body.activities.some((activity) => activity.endTime <= activity.startTime)) {
+      res.status(400).json({ error: "An optimized stop has an invalid time." });
+      return;
+    }
+
+    const results = await prisma.$transaction(
+      body.activities.map((activity) =>
+        prisma.itineraryActivity.updateMany({
+          where: { id: activity.id, tripId },
+          data: {
+            startTime: activity.startTime,
+            endTime: activity.endTime,
+            order: activity.order,
+            version: { increment: 1 },
+          },
+        }),
+      ),
+    );
+
+    res.json({
+      updated: results.reduce((total, result) => total + result.count, 0),
+    });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to apply the optimized route" });
   }
 });
 

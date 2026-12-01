@@ -125,6 +125,7 @@ router.post("/trip-draft", aiLimit, async (req: AuthRequest, res) => {
     const draft = await generateTripDraft({
       prompt: body.prompt,
       context: body.context,
+      destination: body.destination,
       answers: body.answers,
       startDate: body.startDate,
       endDate: body.endDate,
