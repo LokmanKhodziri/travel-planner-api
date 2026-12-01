@@ -26,11 +26,26 @@ type CommentRow = {
   };
 };
 
-export function serializeComment(comment: CommentRow) {
+export function serializeComment(
+  comment: CommentRow,
+  access?: { viewerId?: string; ownerId?: string; isAdmin?: boolean },
+) {
+  const canEdit = Boolean(
+    access?.viewerId && access.viewerId === comment.author.id,
+  );
+  const canDelete =
+    canEdit ||
+    Boolean(
+      access?.viewerId &&
+        (access.isAdmin || access.viewerId === access.ownerId),
+    );
+
   return {
     id: comment.id,
     body: comment.body,
     createAt: comment.createdAt.toISOString(),
+    canEdit,
+    canDelete,
     author: {
       id: comment.author.id,
       username: comment.author.username ?? "",

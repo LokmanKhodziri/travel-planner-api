@@ -778,7 +778,7 @@ router.get("/:id/comments", async (req: AuthRequest, res) => {
           ? {}
           : tripMemberFilter(req.user!.id, [...READ_ROLES])),
       },
-      select: { id: true },
+      select: { id: true, userId: true },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -792,7 +792,15 @@ router.get("/:id/comments", async (req: AuthRequest, res) => {
       select: commentSelect,
     });
     res.setHeader("Cache-Control", "no-store");
-    res.json(comments.map(serializeComment));
+    res.json(
+      comments.map((comment) =>
+        serializeComment(comment, {
+          viewerId: req.user!.id,
+          ownerId: trip.userId,
+          isAdmin: req.user!.role === "ADMIN",
+        }),
+      ),
+    );
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load comments" });
@@ -836,10 +844,114 @@ router.post("/:id/comments", commentLimit, async (req: AuthRequest, res) => {
       console.error("Failed to notify trip owner:", notificationError);
     });
 
-    res.status(201).json(serializeComment(comment));
+    res.status(201).json(
+      serializeComment(comment, {
+        viewerId: req.user!.id,
+        ownerId: trip.userId,
+        isAdmin: req.user!.role === "ADMIN",
+      }),
+    );
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to post comment" });
+  }
+});
+
+// PATCH /api/trips/:id/comments/:commentId – edit an own comment.
+router.patch("/:id/comments/:commentId", commentLimit, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(createTripCommentSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comment = await prisma.tripComment.findFirst({
+      where: {
+        id: req.params.commentId as string,
+        tripId: trip.id,
+      },
+      select: { id: true, userId: true },
+    });
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+    if (comment.userId !== req.user!.id) {
+      res.status(403).json({ error: "You can only edit your own comment" });
+      return;
+    }
+
+    const updated = await prisma.tripComment.update({
+      where: { id: comment.id },
+      data: { body: body.body },
+      select: commentSelect,
+    });
+    res.json(
+      serializeComment(updated, {
+        viewerId: req.user!.id,
+        ownerId: trip.userId,
+        isAdmin: req.user!.role === "ADMIN",
+      }),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update comment" });
+  }
+});
+
+// DELETE /api/trips/:id/comments/:commentId – author, owner or admin.
+router.delete("/:id/comments/:commentId", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comment = await prisma.tripComment.findFirst({
+      where: {
+        id: req.params.commentId as string,
+        tripId: trip.id,
+      },
+      select: { id: true, userId: true },
+    });
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+
+    const isAuthor = comment.userId === req.user!.id;
+    const isOwner = trip.userId === req.user!.id;
+    if (!isAuthor && !isOwner && req.user!.role !== "ADMIN") {
+      res.status(403).json({ error: "You cannot delete this comment" });
+      return;
+    }
+
+    await prisma.tripComment.delete({ where: { id: comment.id } });
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to delete comment" });
   }
 });
 

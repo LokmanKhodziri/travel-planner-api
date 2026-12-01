@@ -186,6 +186,55 @@ async function isBlockedBetween(leftId: string, rightId: string) {
   return count > 0;
 }
 
+async function loadFollowerTrip(
+  req: AuthRequest,
+  res: Response,
+  username: string,
+  tripId: string,
+) {
+  const user = await findPublicUser(normalizeUsername(username));
+  if (!user) {
+    res.status(404).json({ error: "Traveler not found" });
+    return null;
+  }
+  if (
+    req.user!.id !== user.id &&
+    (await isBlockedBetween(req.user!.id, user.id))
+  ) {
+    res.status(404).json({ error: "Trip not found" });
+    return null;
+  }
+  if (req.user!.id !== user.id) {
+    const follows = await prisma.follow.findUnique({
+      where: {
+        followerId_followingId: {
+          followerId: req.user!.id,
+          followingId: user.id,
+        },
+      },
+      select: { followerId: true },
+    });
+    if (!follows) {
+      res.status(404).json({ error: "Trip not found" });
+      return null;
+    }
+  }
+
+  const trip = await prisma.trip.findFirst({
+    where: {
+      id: tripId,
+      userId: user.id,
+      visibility: "FOLLOWERS",
+    },
+    select: { id: true, userId: true },
+  });
+  if (!trip) {
+    res.status(404).json({ error: "Trip not found" });
+    return null;
+  }
+  return { user, trip };
+}
+
 // GET /api/users/search?q=... – signed-in discovery by username or name.
 router.get("/search", requireAuth, userSearchLimit, async (req: AuthRequest, res) => {
   try {
@@ -672,7 +721,7 @@ router.get(
           userId: user.id,
           visibility: "FOLLOWERS",
         },
-        select: { id: true },
+        select: { id: true, userId: true },
       });
       if (!trip) {
         res.status(404).json({ error: "Trip not found" });
@@ -686,7 +735,15 @@ router.get(
         select: commentSelect,
       });
       res.setHeader("Cache-Control", "no-store");
-      res.json(comments.map(serializeComment));
+      res.json(
+        comments.map((comment) =>
+          serializeComment(comment, {
+            viewerId: req.user!.id,
+            ownerId: trip.userId,
+            isAdmin: req.user!.role === "ADMIN",
+          }),
+        ),
+      );
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to load comments" });
@@ -765,10 +822,113 @@ router.post(
         console.error("Failed to notify trip owner:", notificationError);
       });
 
-      res.status(201).json(serializeComment(comment));
+      res.status(201).json(
+        serializeComment(comment, {
+          viewerId: req.user!.id,
+          ownerId: trip.userId,
+          isAdmin: req.user!.role === "ADMIN",
+        }),
+      );
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to post comment" });
+    }
+  },
+);
+
+// PATCH /api/users/:username/trips/:tripId/comments/:commentId – edit own comment.
+router.patch(
+  "/:username/trips/:tripId/comments/:commentId",
+  requireAuth,
+  commentLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const body = parseBody(createTripCommentSchema, req, res);
+      if (!body) return;
+
+      const access = await loadFollowerTrip(
+        req,
+        res,
+        String(req.params.username ?? ""),
+        String(req.params.tripId ?? ""),
+      );
+      if (!access) return;
+      const { trip } = access;
+
+      const comment = await prisma.tripComment.findFirst({
+        where: {
+          id: req.params.commentId as string,
+          tripId: trip.id,
+        },
+        select: { id: true, userId: true },
+      });
+      if (!comment) {
+        res.status(404).json({ error: "Comment not found" });
+        return;
+      }
+      if (comment.userId !== req.user!.id) {
+        res.status(403).json({ error: "You can only edit your own comment" });
+        return;
+      }
+
+      const updated = await prisma.tripComment.update({
+        where: { id: comment.id },
+        data: { body: body.body },
+        select: commentSelect,
+      });
+      res.json(
+        serializeComment(updated, {
+          viewerId: req.user!.id,
+          ownerId: trip.userId,
+          isAdmin: req.user!.role === "ADMIN",
+        }),
+      );
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to update comment" });
+    }
+  },
+);
+
+// DELETE /api/users/:username/trips/:tripId/comments/:commentId – author or owner.
+router.delete(
+  "/:username/trips/:tripId/comments/:commentId",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const access = await loadFollowerTrip(
+        req,
+        res,
+        String(req.params.username ?? ""),
+        String(req.params.tripId ?? ""),
+      );
+      if (!access) return;
+      const { trip } = access;
+
+      const comment = await prisma.tripComment.findFirst({
+        where: {
+          id: req.params.commentId as string,
+          tripId: trip.id,
+        },
+        select: { id: true, userId: true },
+      });
+      if (!comment) {
+        res.status(404).json({ error: "Comment not found" });
+        return;
+      }
+
+      const isAuthor = comment.userId === req.user!.id;
+      const isOwner = trip.userId === req.user!.id;
+      if (!isAuthor && !isOwner && req.user!.role !== "ADMIN") {
+        res.status(403).json({ error: "You cannot delete this comment" });
+        return;
+      }
+
+      await prisma.tripComment.delete({ where: { id: comment.id } });
+      res.json({ success: true });
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to delete comment" });
     }
   },
 );

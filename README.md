@@ -169,6 +169,8 @@ accept an optional access token so they can include the viewer's follow state.
 | `POST` | `/api/users/:username/trips/:tripId/copy` | Copy a follower-shared plan into the viewer's account as a private trip |
 | `GET` | `/api/users/:username/trips/:tripId/comments` | Follower-visible comments on a shared plan |
 | `POST` | `/api/users/:username/trips/:tripId/comments` | Comment as a follower and alert the owner |
+| `PATCH` | `/api/users/:username/trips/:tripId/comments/:commentId` | Edit your own comment |
+| `DELETE` | `/api/users/:username/trips/:tripId/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
@@ -234,6 +236,8 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
 | `GET` | `/api/trips/:id/comments` | Comments visible to trip members |
 | `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner |
+| `PATCH` | `/api/trips/:id/comments/:commentId` | Edit your own comment |
+| `DELETE` | `/api/trips/:id/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 | `PATCH` | `/api/trips/:id/visibility` | Owner shares the plan with followers (`PRIVATE` or `FOLLOWERS`) |
 | `GET` | `/api/trips/:id/suggestions` | Owner/admin suggestion inbox |
 | `PATCH` | `/api/trips/:id/suggestions/:suggestionId` | Resolve or reopen a suggestion |
