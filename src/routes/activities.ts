@@ -5,6 +5,7 @@ import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { getSmartTravelEstimate } from "../services/distance-matrix.js";
 import { ensureTripLocation } from "../lib/trip-utils.js";
+import { recordTripEvent } from "../lib/trip-events.js";
 import {
   createActivitySchema,
   parseBody,
@@ -123,6 +124,16 @@ router.post("/", async (req: AuthRequest, res) => {
       address: trimmedAddress || null,
       latitude: resolvedLatitude,
       longitude: resolvedLongitude,
+    });
+
+    void recordTripEvent({
+      tripId,
+      actorId: req.user!.id,
+      type: "ACTIVITY_ADDED",
+      metadata: {
+        title: activity.title,
+        startTime: activity.startTime.toISOString(),
+      },
     });
 
     res.status(201).json({ ...activity, syncedLocation });
@@ -324,6 +335,17 @@ router.delete("/:activityId", async (req: AuthRequest, res) => {
     }
 
     await prisma.itineraryActivity.delete({ where: { id: activityId } });
+
+    void recordTripEvent({
+      tripId,
+      actorId: req.user!.id,
+      type: "ACTIVITY_DELETED",
+      metadata: {
+        title: activity.title,
+        startTime: activity.startTime.toISOString(),
+      },
+    });
+
     res.json({ success: true });
   } catch (e) {
     console.error(e);

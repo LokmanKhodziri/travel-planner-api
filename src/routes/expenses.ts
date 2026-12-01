@@ -3,6 +3,7 @@ import { ExpenseCategory } from "@prisma/client";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { serializeExpense } from "../lib/serializers.js";
+import { recordTripEvent } from "../lib/trip-events.js";
 import {
   createExpenseSchema,
   parseBody,
@@ -99,6 +100,18 @@ router.post("/", async (req: AuthRequest, res) => {
         clientId: body.clientId ?? null,
       },
     });
+
+    void recordTripEvent({
+      tripId,
+      actorId: req.user!.id,
+      type: "EXPENSE_ADDED",
+      metadata: {
+        title: expense.title,
+        amount: Number(expense.amount),
+        currency: expense.currency,
+      },
+    });
+
     res.status(201).json(serializeExpense(expense));
   } catch (e) {
     console.error(e);
@@ -176,6 +189,18 @@ router.delete("/:expenseId", async (req: AuthRequest, res) => {
     }
 
     await prisma.tripExpense.delete({ where: { id: expenseId } });
+
+    void recordTripEvent({
+      tripId,
+      actorId: req.user!.id,
+      type: "EXPENSE_DELETED",
+      metadata: {
+        title: existing.title,
+        amount: Number(existing.amount),
+        currency: existing.currency,
+      },
+    });
+
     res.json({ success: true });
   } catch (e) {
     console.error(e);
