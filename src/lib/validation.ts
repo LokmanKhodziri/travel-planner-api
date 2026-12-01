@@ -4,6 +4,7 @@ export {
   aiApplyRevisionSchema,
   aiApplyTripDraftSchema,
   aiBillTextRequestSchema,
+  aiDraftBudgetRequestSchema,
   aiExpenseSuggestionRequestSchema,
   aiRevisionRequestSchema,
   aiTripClarifyRequestSchema,

@@ -69,6 +69,7 @@ export const aiTripDraftRequestSchema = z
     prompt: z.string().trim().min(10, "Describe the trip in a little more detail").max(4000),
     context: z.string().trim().max(6000).optional(),
     destination: z.string().trim().max(160).optional(),
+    variant: z.coerce.number().int().min(0).max(1000).optional(),
     answers: z
       .array(
         z.object({
@@ -130,6 +131,12 @@ export const aiTripClarifySchema = z.object({
   readyToPlan: z.boolean(),
 });
 
+export const aiDraftBudgetRequestSchema = z.object({
+  draft: aiTripDraftSchema,
+  travelers: z.coerce.number().int().min(1).max(20).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
 export const aiApplyTripDraftSchema = z.object({
   draft: aiTripDraftSchema,
   prompt: z.string().trim().max(4000).optional(),
@@ -147,6 +154,7 @@ export const aiApplyTripDraftSchema = z.object({
 
 export const aiRevisionRequestSchema = z.object({
   instruction: z.string().trim().min(5).max(1200),
+  variant: z.coerce.number().int().min(0).max(1000).optional(),
 });
 
 const updateActivitySchema = z.object({

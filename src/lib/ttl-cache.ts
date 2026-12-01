@@ -13,6 +13,11 @@ export const CACHE_TTL_MS = {
   autocomplete: 15 * 60 * 1000,
   geocode: 24 * 60 * 60 * 1000,
   fx: 7 * 24 * 60 * 60 * 1000,
+  aiDraft: 30 * 60 * 1000,
+  aiRevision: 10 * 60 * 1000,
+  aiBudget: 15 * 60 * 1000,
+  aiClarify: 30 * 60 * 1000,
+  aiBill: 10 * 60 * 1000,
 } as const;
 
 export function roundCoord(value: number, digits = 3): string {
