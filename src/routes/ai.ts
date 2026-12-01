@@ -31,7 +31,7 @@ router.get("/status", (_req, res) => {
 function aiUnavailable(res: import("express").Response) {
   res.status(503).json({
     error:
-      "AI planning is not configured yet. Add AI_GATEWAY_API_KEY to the API environment.",
+      "AI planning is not configured yet. Add an AI provider key (for example GROQ_API_KEY) to the API environment.",
   });
 }
 
