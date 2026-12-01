@@ -546,8 +546,20 @@ function normalizeDraft(input: {
       draft.timeZone = undefined;
     }
   }
-  draft.days = draft.days
-    .filter((day) => day.date >= startKey && day.date <= endKey)
+  const daysByDate = new Map<string, AiTripDraft["days"][number]>();
+  for (const day of draft.days) {
+    if (day.date < startKey || day.date > endKey) continue;
+    const existing = daysByDate.get(day.date);
+    if (existing) {
+      existing.activities = [...existing.activities, ...day.activities];
+    } else {
+      daysByDate.set(day.date, {
+        date: day.date,
+        activities: [...day.activities],
+      });
+    }
+  }
+  draft.days = [...daysByDate.values()]
     .sort((left, right) => left.date.localeCompare(right.date))
     .map((day) => ({
       ...day,
