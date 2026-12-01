@@ -1,8 +1,11 @@
 import type { Request, Response } from "express";
 export {
+  aiApplyExpenseSuggestionSchema,
   aiApplyRevisionSchema,
   aiApplyTripDraftSchema,
+  aiExpenseSuggestionRequestSchema,
   aiRevisionRequestSchema,
+  aiTripClarifyRequestSchema,
   aiTripDraftRequestSchema,
 } from "./ai-schemas.js";
 import { z } from "zod";
