@@ -1063,17 +1063,25 @@ function normalizeBudgetPlan(
     );
   }
 
-  const suggestions: string[] = [];
-  if (output.advice.trim()) {
-    suggestions.push(
-      ...output.advice
-        .trim()
-        .split(/(?<=[.!?])\s+/)
-        .map((sentence) => sentence.trim().slice(0, 500))
-        .filter(Boolean)
-        .slice(0, 2),
-    );
+  const adviceSentences = output.advice
+    .trim()
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  if (
+    input.requestedTotal &&
+    /tight|strictly|cannot|exceed|over budget|insufficient|below the typical|reduce|cut/i.test(
+      output.advice,
+    )
+  ) {
+    const warning = adviceSentences.shift();
+    if (warning) warnings.push(warning.slice(0, 500));
   }
+
+  const suggestions: string[] = [];
+  suggestions.push(
+    ...adviceSentences.slice(0, 2).map((sentence) => sentence.slice(0, 500)),
+  );
   if (input.style === "budget") {
     suggestions.push(
       "Use walking, public transport and free attractions; keep one paid highlight.",
