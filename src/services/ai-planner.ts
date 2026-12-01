@@ -1916,7 +1916,13 @@ export async function generateExpenseSuggestion(input: {
         select: { title: true, startTime: true },
       },
       expenses: {
-        select: { title: true, amount: true, category: true, expenseDate: true },
+        select: {
+          title: true,
+          amount: true,
+          category: true,
+          expenseDate: true,
+          currency: true,
+        },
       },
       budget: {
         select: { currency: true, totalAmount: true, categoryBudgets: true },
@@ -1971,21 +1977,24 @@ export async function generateExpenseSuggestion(input: {
     totalBudget: input.totalBudget,
     budgetPeriod: input.budgetPeriod,
     notes: input.notes,
-    existingExpenses: trip.expenses.map((expense) => ({
-      title: expense.title,
-      amount: Number(expense.amount),
-      category: expense.category,
-      date: dateOnly(expense.expenseDate),
-    })),
-    existingBudget: trip.budget
-      ? {
-          totalAmount:
-            trip.budget.totalAmount == null
-              ? null
-              : Number(trip.budget.totalAmount),
-          categoryBudgets: trip.budget.categoryBudgets,
-        }
-      : null,
+    existingExpenses: trip.expenses
+      .filter((expense) => expense.currency === currency)
+      .map((expense) => ({
+        title: expense.title,
+        amount: Number(expense.amount),
+        category: expense.category,
+        date: dateOnly(expense.expenseDate),
+      })),
+    existingBudget:
+      trip.budget && trip.budget.currency === currency
+        ? {
+            totalAmount:
+              trip.budget.totalAmount == null
+                ? null
+                : Number(trip.budget.totalAmount),
+            categoryBudgets: trip.budget.categoryBudgets,
+          }
+        : null,
     memory,
     cacheScope: `trip:${input.tripId}`,
   });
