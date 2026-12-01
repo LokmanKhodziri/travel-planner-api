@@ -202,6 +202,14 @@ export const blockLimit = rateLimit({
   max: BLOCK_MAX_PER_MINUTE,
 });
 
+/** AI planning calls can be expensive; keep them deliberate. */
+export const AI_MAX_PER_MINUTE = 10;
+export const aiLimit = rateLimit({
+  name: "ai",
+  windowMs: 60_000,
+  max: AI_MAX_PER_MINUTE,
+});
+
 /** Comments are conversational but should still be bounded. */
 export const COMMENT_MAX_PER_MINUTE = 30;
 export const commentLimit = rateLimit({

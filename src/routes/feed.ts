@@ -32,6 +32,14 @@ const feedTripSelect = {
 // GET /api/feed/following – plans shared by travelers the viewer follows.
 router.get("/following", async (req: AuthRequest, res) => {
   try {
+    const scope = req.query.scope === "friends" ? "friends" : "all";
+    const when =
+      req.query.when === "upcoming"
+        ? "upcoming"
+        : req.query.when === "past"
+          ? "past"
+          : "all";
+
     const following = await prisma.follow.findMany({
       where: { followerId: req.user!.id },
       select: { followingId: true },
@@ -66,10 +74,43 @@ router.get("/following", async (req: AuthRequest, res) => {
       return;
     }
 
+    const friendIds =
+      scope === "friends"
+        ? new Set(
+            (
+              await prisma.follow.findMany({
+                where: {
+                  followerId: { in: visibleIds },
+                  followingId: req.user!.id,
+                },
+                select: { followerId: true },
+              })
+            ).map((row) => row.followerId),
+          )
+        : null;
+    const feedIds = friendIds
+      ? visibleIds.filter((id) => friendIds.has(id))
+      : visibleIds;
+
+    if (feedIds.length === 0) {
+      res.setHeader("Cache-Control", "no-store");
+      res.json([]);
+      return;
+    }
+
+    const now = new Date();
+    const dateFilter =
+      when === "upcoming"
+        ? { endDate: { gte: now } }
+        : when === "past"
+          ? { endDate: { lt: now } }
+          : {};
+
     const trips = await prisma.trip.findMany({
       where: {
-        userId: { in: visibleIds },
+        userId: { in: feedIds },
         visibility: "FOLLOWERS",
+        ...dateFilter,
       },
       orderBy: [
         { updateAt: { sort: "desc", nulls: "last" } },

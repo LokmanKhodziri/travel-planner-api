@@ -1,10 +1,27 @@
 import "dotenv/config";
 
-const raw =
-  process.env.DATABASE_URL_UNPOOLED?.trim() ||
-  process.env.DIRECT_URL?.trim() ||
-  process.env.DATABASE_URL?.trim();
+function hostFrom(value) {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  try {
+    if (trimmed.includes("://")) {
+      return new URL(trimmed).hostname.replace("-pooler.", ".");
+    }
+    const bare = trimmed.split("/")[0].split(":")[0];
+    if (!/^[a-z0-9.-]+$/i.test(bare)) return null;
+    return bare.replace("-pooler.", ".");
+  } catch {
+    return null;
+  }
+}
 
+const candidates = [
+  process.env.DATABASE_URL,
+  process.env.DATABASE_URL_UNPOOLED,
+  process.env.DIRECT_URL,
+].filter(Boolean);
+
+const raw = candidates[0];
 if (!raw) {
   console.error(
     [
@@ -16,9 +33,18 @@ if (!raw) {
   process.exit(1);
 }
 
-try {
-  const url = new URL(raw);
-  console.log(`Database host: ${url.hostname}`);
-} catch {
-  console.log("Database host: <unparseable DATABASE_URL>");
+const hosts = candidates.map(hostFrom).filter(Boolean);
+console.log(`Database host: ${hosts[0] ?? "<unparseable DATABASE_URL>"}`);
+
+const productionHost = hostFrom(process.env.PRODUCTION_DATABASE_HOST);
+if (
+  process.env.ENFORCE_DATABASE_ISOLATION === "true" &&
+  process.env.NODE_ENV !== "production" &&
+  productionHost &&
+  hosts.includes(productionHost)
+) {
+  console.error(
+    `Refusing to build: this non-production service points at the production database host (${productionHost}). Set DATABASE_URL to the development branch.`,
+  );
+  process.exit(1);
 }
