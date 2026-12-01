@@ -330,7 +330,14 @@ router.delete("/:memberId", async (req: AuthRequest, res) => {
         where: {
           userId: member.userId,
           tripId,
-          type: "TRIP_ADDED",
+          type: {
+            in: [
+              "TRIP_ADDED",
+              "TRIP_ROLE_CHANGED",
+              "TRIP_COMMENT",
+              "TRIP_SHARED",
+            ],
+          },
         },
       });
     } catch (notificationError) {
