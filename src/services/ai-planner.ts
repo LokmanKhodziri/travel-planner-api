@@ -679,6 +679,7 @@ export async function generateTripClarification(input: {
       "Ask at most 6 questions. Use single, multi or text questions with short options.",
       "Include a final open question about anything else to add when useful.",
       "Set readyToPlan true only when the key details are known.",
+      "Use the current year or later for any year mentioned.",
       "Every field is required; use an empty string or 0 when unknown. Return only the structured result.",
     ].join(" "),
     prompt: [
@@ -752,7 +753,7 @@ export async function generateTripClarification(input: {
       seenIds.add(question.id);
       return true;
     })
-    .slice(0, 6);
+    .slice(0, 5);
 
   const hasQuestion = (pattern: RegExp) =>
     questions.some((question) =>
@@ -762,7 +763,10 @@ export async function generateTripClarification(input: {
   const halalFood = normalizeHalal(detected.halalFood);
   const prayerStyle = normalizePrayer(detected.prayerStyle);
 
-  if (!halalFood && !hasQuestion(/halal|food|diet/i)) {
+  if (
+    (halalFood === null || halalFood === "prefer") &&
+    !hasQuestion(/halal/i)
+  ) {
     questions.unshift({
       id: "halal",
       question: "How strict should halal food be on this trip?",
@@ -772,7 +776,7 @@ export async function generateTripClarification(input: {
       required: true,
     });
   }
-  if (!prayerStyle && !hasQuestion(/prayer|solat|surau|mosque|jummah/i)) {
+  if (!prayerStyle && !hasQuestion(/prayer|solat|surau|mosque|jummah|jamak/i)) {
     questions.unshift({
       id: "prayer",
       question: "How would you like to handle prayers?",
@@ -786,7 +790,10 @@ export async function generateTripClarification(input: {
       required: true,
     });
   }
-  if (!hasQuestion(/anything else|add|note|else/i) && questions.length < 6) {
+  if (
+    !hasQuestion(/anything else|add.*else|special requirement|additional|notes/i)
+  ) {
+    if (questions.length >= 7) questions.pop();
     questions.push({
       id: "notes",
       question: "Anything else we should add?",
@@ -797,7 +804,7 @@ export async function generateTripClarification(input: {
     });
   }
 
-  questions.splice(6);
+  questions.splice(7);
   const requiredOpen = questions.some((question) => question.required);
 
   return aiTripClarifySchema.parse({

@@ -125,7 +125,7 @@ export const aiClarifyQuestionSchema = z.object({
 export const aiTripClarifySchema = z.object({
   summary: z.string().trim().min(1).max(600),
   detected: aiClarifyDetectedSchema,
-  questions: z.array(aiClarifyQuestionSchema).max(6),
+  questions: z.array(aiClarifyQuestionSchema).max(7),
   readyToPlan: z.boolean(),
 });
 
