@@ -1,7 +1,9 @@
-import { generateText, gateway, Output } from "ai";
+import { APICallError, generateText, gateway, Output } from "ai";
+import { z } from "zod";
 import { google } from "@ai-sdk/google";
 import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
+import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "./geocode.js";
 import {
@@ -14,12 +16,13 @@ import {
   type AiTripDraft,
 } from "../lib/ai-schemas.js";
 
-type AiProvider = "gateway" | "google" | "openai" | "anthropic";
+type AiProvider = "gateway" | "google" | "openai" | "groq" | "anthropic";
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
-  google: "gemini-3-flash-preview",
+  google: "gemini-3.1-flash-lite-preview",
   openai: "gpt-4o-mini",
+  groq: "openai/gpt-oss-20b",
   anthropic: "claude-haiku-4.5",
 };
 
@@ -29,6 +32,7 @@ function providerFromEnv(): AiProvider | null {
     explicit === "gateway" ||
     explicit === "google" ||
     explicit === "openai" ||
+    explicit === "groq" ||
     explicit === "anthropic"
   ) {
     return explicit;
@@ -42,6 +46,7 @@ function providerFromEnv(): AiProvider | null {
     return "google";
   }
   if (process.env.OPENAI_API_KEY?.trim()) return "openai";
+  if (process.env.GROQ_API_KEY?.trim()) return "groq";
   if (process.env.ANTHROPIC_API_KEY?.trim()) return "anthropic";
   return null;
 }
@@ -68,9 +73,79 @@ function resolveModel() {
       return { provider, modelId, model: google(modelId) };
     case "openai":
       return { provider, modelId, model: openai(modelId) };
+    case "groq":
+      return { provider, modelId, model: groq(modelId) };
     case "anthropic":
       return { provider, modelId, model: anthropic(modelId) };
   }
+}
+
+// Gemini's free tier is capacity-constrained; try healthier models in order.
+const GOOGLE_FALLBACK_MODELS = [
+  "gemini-3.1-flash-lite-preview",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+  "gemini-3-flash-preview",
+];
+
+function modelCandidates() {
+  const primary = resolveModel();
+  if (primary.provider !== "google") return [primary];
+  const ids = [primary.modelId, ...GOOGLE_FALLBACK_MODELS].filter(
+    (id, index, all) => all.indexOf(id) === index,
+  );
+  return ids.map((modelId) => ({
+    provider: "google" as const,
+    modelId,
+    model: google(modelId),
+  }));
+}
+
+function isTransientAiError(error: unknown) {
+  if (APICallError.isInstance(error)) {
+    return [429, 500, 502, 503, 504].includes(error.statusCode ?? 0);
+  }
+  const message = error instanceof Error ? error.message : "";
+  return /abort|timeout|timed out|fetch failed|network|ECONN/i.test(message);
+}
+
+async function generateStructured(input: {
+  schema: z.ZodTypeAny;
+  system: string;
+  prompt: string;
+}) {
+  const candidates = modelCandidates();
+  let lastError: unknown;
+  let transient = false;
+
+  for (const candidate of candidates) {
+    try {
+      const { output } = await generateText({
+        model: candidate.model,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(20_000),
+        providerOptions:
+          candidate.provider === "google"
+            ? { google: { thinkingConfig: { thinkingLevel: "minimal" } } }
+            : undefined,
+        output: Output.object({ schema: input.schema }),
+        system: input.system,
+        prompt: input.prompt,
+      });
+      if (output) return output;
+    } catch (error) {
+      lastError = error;
+      transient = isTransientAiError(error);
+    }
+  }
+
+  if (transient) {
+    throw new Error("AI_BUSY");
+  }
+  throw lastError ?? new Error("The AI did not return a response.");
 }
 
 export function aiConfigured() {
@@ -176,11 +251,8 @@ export async function generateTripDraft(input: {
       ? `Use exactly ${input.startDate} to ${input.endDate} for the itinerary.`
       : "Choose a sensible upcoming date range and include 2-3 date suggestions.";
 
-  const { model } = resolveModel();
-  const { output } = await generateText({
-    model,
-    abortSignal: AbortSignal.timeout(60_000),
-    output: Output.object({ schema: aiTripDraftModelSchema }),
+  const output = await generateStructured({
+    schema: aiTripDraftModelSchema,
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
@@ -323,11 +395,8 @@ export async function generateItineraryRevision(input: {
     })
     .join("\n");
 
-  const { model } = resolveModel();
-  const { output } = await generateText({
-    model,
-    abortSignal: AbortSignal.timeout(60_000),
-    output: Output.object({ schema: aiItineraryRevisionModelSchema }),
+  const output = (await generateStructured({
+    schema: aiItineraryRevisionModelSchema,
     system: [
       "You revise an existing travel itinerary.",
       "Return a short summary and a list of operations only.",
@@ -347,7 +416,7 @@ export async function generateItineraryRevision(input: {
     ]
       .filter(Boolean)
       .join("\n"),
-  });
+  })) as z.infer<typeof aiItineraryRevisionModelSchema>;
 
   if (!output) throw new Error("The AI did not return any changes.");
   // The model may return explicit nulls for fields that are optional in the

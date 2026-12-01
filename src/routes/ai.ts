@@ -41,6 +41,12 @@ function handleAiError(res: import("express").Response, error: unknown) {
     aiUnavailable(res);
     return;
   }
+  if (message === "AI_BUSY") {
+    res.status(503).json({
+      error: "The AI is busy right now. Please try again in a moment.",
+    });
+    return;
+  }
   if (APICallError.isInstance(error)) {
     if (error.statusCode === 429) {
       res.status(429).json({

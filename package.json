@@ -24,6 +24,7 @@
     "@ai-sdk/anthropic": "^4.0.112",
     "@ai-sdk/gateway": "^4.0.159",
     "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/groq": "^4.0.89",
     "@ai-sdk/openai": "^4.0.126",
     "@aws-sdk/client-s3": "^3.1179.0",
     "@prisma/adapter-pg": "^7.10.1",
