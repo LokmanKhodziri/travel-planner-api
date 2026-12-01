@@ -607,6 +607,10 @@ export const feedbackSchema = z.object({
 
 export const createTripCommentSchema = z.object({
   body: requiredText(1000, "Comment"),
+  parentId: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().min(1).max(100).optional().nullable(),
+  ),
 });
 
 export const markNotificationsReadSchema = z.object({

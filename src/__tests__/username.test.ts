@@ -82,6 +82,15 @@ test("trip comments require a short non-empty body", () => {
     createTripCommentSchema.safeParse({ body: "x".repeat(1001) }).success,
     false,
   );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "comment_1" })
+      .parentId,
+    "comment_1",
+  );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "" }).parentId,
+    null,
+  );
 });
 
 test("profile discovery can be turned off", () => {

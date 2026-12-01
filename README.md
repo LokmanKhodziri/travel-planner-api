@@ -168,7 +168,7 @@ accept an optional access token so they can include the viewer's follow state.
 | `GET` | `/api/users/:username/trips/:tripId` | Read-only follower itinerary; excludes expenses, budgets and suggestions |
 | `POST` | `/api/users/:username/trips/:tripId/copy` | Copy a follower-shared plan into the viewer's account as a private trip |
 | `GET` | `/api/users/:username/trips/:tripId/comments` | Follower-visible comments on a shared plan |
-| `POST` | `/api/users/:username/trips/:tripId/comments` | Comment as a follower and alert the owner |
+| `POST` | `/api/users/:username/trips/:tripId/comments` | Comment as a follower and alert the owner; optional `parentId` for a one-level reply |
 | `PATCH` | `/api/users/:username/trips/:tripId/comments/:commentId` | Edit your own comment |
 | `DELETE` | `/api/users/:username/trips/:tripId/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 
@@ -197,7 +197,8 @@ creates one trip-invite notification; removing or leaving the trip deletes it.
 Unfollowing removes the matching follow and shared-plan notifications.
 Notifications cascade when either account or the trip is deleted. Users can mute
 new follower, shared-plan, trip-invite or trip-comment alerts from their profile;
-existing notifications are unchanged.
+existing notifications are unchanged. Replies notify the parent author and the trip
+owner.
 
 ## Health and observability
 
@@ -236,7 +237,7 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
 | `GET` | `/api/trips/:id/activity` | Recent membership, role and sharing activity |
 | `GET` | `/api/trips/:id/comments` | Comments visible to trip members |
-| `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner |
+| `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner; optional `parentId` for a one-level reply |
 | `PATCH` | `/api/trips/:id/comments/:commentId` | Edit your own comment |
 | `DELETE` | `/api/trips/:id/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 | `PATCH` | `/api/trips/:id/visibility` | Owner shares the plan with followers (`PRIVATE` or `FOLLOWERS`) |

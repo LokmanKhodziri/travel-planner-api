@@ -3,6 +3,7 @@ import { prisma } from "./prisma.js";
 export const commentSelect = {
   id: true,
   body: true,
+  parentId: true,
   createdAt: true,
   author: {
     select: {
@@ -17,6 +18,7 @@ export const commentSelect = {
 type CommentRow = {
   id: string;
   body: string;
+  parentId: string | null;
   createdAt: Date;
   author: {
     id: string;
@@ -43,6 +45,7 @@ export function serializeComment(
   return {
     id: comment.id,
     body: comment.body,
+    parentId: comment.parentId,
     createAt: comment.createdAt.toISOString(),
     canEdit,
     canDelete,
@@ -55,23 +58,23 @@ export function serializeComment(
   };
 }
 
-/** Best-effort owner alert for a new trip comment. */
-export async function notifyTripOwner(input: {
+/** Best-effort alert for a trip participant mentioned by a comment. */
+export async function notifyCommentRecipient(input: {
+  userId: string;
   tripId: string;
-  ownerId: string;
   actorId: string;
 }) {
-  if (input.ownerId === input.actorId) return;
+  if (input.userId === input.actorId) return;
 
-  const owner = await prisma.user.findUnique({
-    where: { id: input.ownerId },
+  const recipient = await prisma.user.findUnique({
+    where: { id: input.userId },
     select: { notifyTripComments: true },
   });
-  if (!owner?.notifyTripComments) return;
+  if (!recipient?.notifyTripComments) return;
 
   const existing = await prisma.notification.findFirst({
     where: {
-      userId: input.ownerId,
+      userId: input.userId,
       actorId: input.actorId,
       type: "TRIP_COMMENT",
       tripId: input.tripId,
@@ -87,11 +90,24 @@ export async function notifyTripOwner(input: {
   } else {
     await prisma.notification.create({
       data: {
-        userId: input.ownerId,
+        userId: input.userId,
         actorId: input.actorId,
         type: "TRIP_COMMENT",
         tripId: input.tripId,
       },
     });
   }
+}
+
+/** Best-effort owner alert for a new trip comment. */
+export async function notifyTripOwner(input: {
+  tripId: string;
+  ownerId: string;
+  actorId: string;
+}) {
+  await notifyCommentRecipient({
+    userId: input.ownerId,
+    tripId: input.tripId,
+    actorId: input.actorId,
+  });
 }

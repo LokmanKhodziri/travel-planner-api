@@ -138,11 +138,15 @@ model TripComment {
   author    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId    String
   body      String
+  parent    TripComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId  String?
+  replies   TripComment[] @relation("CommentReplies")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([tripId, createdAt])
   @@index([userId])
+  @@index([parentId])
 }
 
 model Notification {

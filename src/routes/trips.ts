@@ -11,6 +11,7 @@ import {
 } from "../lib/duplicate-trip.js";
 import {
   commentSelect,
+  notifyCommentRecipient,
   notifyTripOwner,
   serializeComment,
 } from "../lib/trip-comments.js";
@@ -828,11 +829,27 @@ router.post("/:id/comments", commentLimit, async (req: AuthRequest, res) => {
       return;
     }
 
+    let parentId: string | null = null;
+    let parentUserId: string | null = null;
+    if (body.parentId) {
+      const parent = await prisma.tripComment.findFirst({
+        where: { id: body.parentId, tripId: trip.id },
+        select: { id: true, userId: true, parentId: true },
+      });
+      if (!parent) {
+        res.status(400).json({ error: "Parent comment not found" });
+        return;
+      }
+      parentId = parent.parentId ?? parent.id;
+      parentUserId = parent.userId;
+    }
+
     const comment = await prisma.tripComment.create({
       data: {
         tripId: trip.id,
         userId: req.user!.id,
         body: body.body,
+        parentId,
       },
       select: commentSelect,
     });
@@ -844,6 +861,16 @@ router.post("/:id/comments", commentLimit, async (req: AuthRequest, res) => {
     }).catch((notificationError) => {
       console.error("Failed to notify trip owner:", notificationError);
     });
+
+    if (parentUserId && parentUserId !== trip.userId) {
+      void notifyCommentRecipient({
+        userId: parentUserId,
+        tripId: trip.id,
+        actorId: req.user!.id,
+      }).catch((notificationError) => {
+        console.error("Failed to notify parent author:", notificationError);
+      });
+    }
 
     res.status(201).json(
       serializeComment(comment, {
