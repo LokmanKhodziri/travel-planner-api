@@ -5,6 +5,15 @@ const timeString = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a valid 24-hour HH:MM time");
 
+export const expenseCategorySchema = z.enum([
+  "TRANSPORT",
+  "ACCOMMODATION",
+  "FOOD",
+  "ACTIVITIES",
+  "SHOPPING",
+  "OTHER",
+]);
+
 export const aiDraftActivitySchema = z.object({
   title: z.string().trim().min(1).max(140),
   description: z.string().trim().max(800).nullable().optional(),
@@ -24,20 +33,50 @@ export const aiDateSuggestionSchema = z.object({
   reason: z.string().trim().min(1).max(300),
 });
 
+export const aiDraftBudgetSchema = z.object({
+  totalAmount: z.number().min(0).max(10_000_000),
+  categoryBudgets: z
+    .partialRecord(expenseCategorySchema, z.number().min(0).max(10_000_000))
+    .optional(),
+});
+
+export const aiDraftExpenseSchema = z.object({
+  title: z.string().trim().min(1).max(140),
+  category: expenseCategorySchema,
+  amount: z.number().min(0).max(10_000_000),
+  date: dateString,
+  notes: z.string().trim().max(400).nullable().optional(),
+});
+
 export const aiTripDraftSchema = z.object({
   title: z.string().trim().min(1).max(200),
   description: z.string().trim().min(1).max(2000),
   destinationCity: z.string().trim().max(160).nullable().optional(),
   currency: z.string().trim().regex(/^[A-Z]{3}$/),
+  timeZone: z.string().trim().max(64).optional(),
   startDate: dateString,
   endDate: dateString,
   dateSuggestions: z.array(aiDateSuggestionSchema).min(1).max(3),
   days: z.array(aiDraftDaySchema).min(1).max(14),
+  prayerNotes: z.string().trim().max(600).nullable().optional(),
+  halalNotes: z.string().trim().max(600).nullable().optional(),
+  budget: aiDraftBudgetSchema.optional(),
+  expenses: z.array(aiDraftExpenseSchema).max(40).optional(),
 });
 
 export const aiTripDraftRequestSchema = z
   .object({
-    prompt: z.string().trim().min(10, "Describe the trip in a little more detail").max(2000),
+    prompt: z.string().trim().min(10, "Describe the trip in a little more detail").max(4000),
+    context: z.string().trim().max(6000).optional(),
+    answers: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(40),
+          answer: z.string().trim().max(600),
+        }),
+      )
+      .max(12)
+      .optional(),
     startDate: dateString.optional().nullable(),
     endDate: dateString.optional().nullable(),
     travelers: z.coerce.number().int().min(1).max(20).optional(),
@@ -48,8 +87,61 @@ export const aiTripDraftRequestSchema = z
     "Provide both dates or neither",
   );
 
+const halalFoodSchema = z.enum(["strict", "prefer", "none"]);
+const prayerStyleSchema = z.enum(["on_time", "jamak", "mixed"]);
+const paceSchema = z.enum(["relaxed", "balanced", "packed"]);
+const budgetStyleSchema = z.enum(["budget", "comfort", "luxury"]);
+
+export const aiTripClarifyRequestSchema = z.object({
+  prompt: z.string().trim().min(10).max(4000),
+  context: z.string().trim().max(6000).optional(),
+  startDate: dateString.optional().nullable(),
+  endDate: dateString.optional().nullable(),
+});
+
+export const aiClarifyDetectedSchema = z.object({
+  destination: z.string().trim().max(160).nullable(),
+  startDate: dateString.nullable(),
+  endDate: dateString.nullable(),
+  travelers: z.number().int().min(1).max(50).nullable(),
+  tripPurpose: z.string().trim().max(120).nullable(),
+  halalFood: halalFoodSchema.nullable(),
+  prayerStyle: prayerStyleSchema.nullable(),
+  pace: paceSchema.nullable(),
+  interests: z.array(z.string().trim().max(60)).max(10),
+  budgetStyle: budgetStyleSchema.nullable(),
+  hasExistingPlan: z.boolean(),
+});
+
+export const aiClarifyQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(40),
+  question: z.string().trim().min(1).max(200),
+  why: z.string().trim().max(200),
+  type: z.enum(["single", "multi", "text"]),
+  options: z.array(z.string().trim().max(80)).max(8),
+  required: z.boolean(),
+});
+
+export const aiTripClarifySchema = z.object({
+  summary: z.string().trim().min(1).max(600),
+  detected: aiClarifyDetectedSchema,
+  questions: z.array(aiClarifyQuestionSchema).max(6),
+  readyToPlan: z.boolean(),
+});
+
 export const aiApplyTripDraftSchema = z.object({
   draft: aiTripDraftSchema,
+  prompt: z.string().trim().max(4000).optional(),
+  context: z.string().trim().max(6000).optional(),
+  answers: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(40),
+        answer: z.string().trim().max(600),
+      }),
+    )
+    .max(12)
+    .optional(),
 });
 
 export const aiRevisionRequestSchema = z.object({
@@ -86,10 +178,42 @@ export const aiRevisionOperationSchema = z.discriminatedUnion("type", [
 export const aiItineraryRevisionSchema = z.object({
   summary: z.string().trim().min(1).max(600),
   operations: z.array(aiRevisionOperationSchema).min(1).max(20),
+  memoryNotes: z.array(z.string().trim().min(1).max(160)).max(5).optional(),
 });
 
 export const aiApplyRevisionSchema = z.object({
   operations: z.array(aiRevisionOperationSchema).min(1).max(20),
+  instruction: z.string().trim().max(1200).optional(),
+  summary: z.string().trim().max(600).optional(),
+  memoryNotes: z.array(z.string().trim().min(1).max(160)).max(5).optional(),
+});
+
+export const aiExpenseSuggestionRequestSchema = z.object({
+  travelers: z.coerce.number().int().min(1).max(50).optional(),
+  style: z.enum(["budget", "comfort", "luxury"]).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const aiExpenseSuggestionSchema = z.object({
+  summary: z.string().trim().min(1).max(600),
+  budget: aiDraftBudgetSchema,
+  expenses: z.array(aiDraftExpenseSchema).min(1).max(40),
+});
+
+export const aiApplyExpenseSuggestionSchema = z.object({
+  budget: aiDraftBudgetSchema,
+  expenses: z.array(aiDraftExpenseSchema).min(1).max(40),
+});
+
+export const aiBillScanResultSchema = z.object({
+  isReceipt: z.boolean(),
+  title: z.string().trim().max(140),
+  amount: z.number().min(0).max(10_000_000),
+  currency: z.string().trim().regex(/^[A-Z]{3}$/),
+  date: dateString,
+  category: expenseCategorySchema,
+  notes: z.string().trim().max(400),
+  confidence: z.enum(["high", "medium", "low"]),
 });
 
 // Simplified schemas sent to the model. Some providers (notably Gemini) reject
@@ -105,11 +229,34 @@ const modelActivitySchema = z.object({
   endTime: z.string(),
 });
 
+const modelBudgetSchema = z.object({
+  totalAmount: z.number(),
+  categoryBudgets: z.object({
+    TRANSPORT: z.number(),
+    ACCOMMODATION: z.number(),
+    FOOD: z.number(),
+    ACTIVITIES: z.number(),
+    SHOPPING: z.number(),
+    OTHER: z.number(),
+  }),
+});
+
+const modelExpenseSchema = z.object({
+  title: z.string(),
+  category: expenseCategorySchema,
+  amount: z.number(),
+  date: z.string(),
+  notes: z.string(),
+});
+
 export const aiTripDraftModelSchema = z.object({
   title: z.string(),
   description: z.string(),
   destinationCity: z.string(),
   currency: z.string(),
+  timeZone: z.string(),
+  prayerNotes: z.string(),
+  halalNotes: z.string(),
   startDate: z.string(),
   endDate: z.string(),
   dateSuggestions: z.array(
@@ -127,8 +274,19 @@ export const aiTripDraftModelSchema = z.object({
   ),
 });
 
+export const aiBudgetEstimateModelSchema = z.object({
+  budget: modelBudgetSchema,
+  expenses: z.array(modelExpenseSchema),
+});
+
+export const aiBudgetEstimateSchema = z.object({
+  budget: aiDraftBudgetSchema,
+  expenses: z.array(aiDraftExpenseSchema).max(40),
+});
+
 export const aiItineraryRevisionModelSchema = z.object({
   summary: z.string(),
+  memoryNotes: z.array(z.string()),
   operations: z.array(
     z.object({
       type: z.enum(["add_activity", "update_activity", "delete_activity"]),
@@ -143,6 +301,59 @@ export const aiItineraryRevisionModelSchema = z.object({
   ),
 });
 
+const clarifyDetectedModelSchema = z.object({
+  destination: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
+  travelers: z.number(),
+  tripPurpose: z.string(),
+  halalFood: z.string(),
+  prayerStyle: z.string(),
+  pace: z.string(),
+  interests: z.array(z.string()),
+  budgetStyle: z.string(),
+  hasExistingPlan: z.boolean(),
+});
+
+const clarifyQuestionModelSchema = z.object({
+  id: z.string(),
+  question: z.string(),
+  why: z.string(),
+  type: z.enum(["single", "multi", "text"]),
+  options: z.array(z.string()),
+  required: z.boolean(),
+});
+
+export const aiTripClarifyModelSchema = z.object({
+  summary: z.string(),
+  detected: clarifyDetectedModelSchema,
+  questions: z.array(clarifyQuestionModelSchema),
+  readyToPlan: z.boolean(),
+});
+
+export const aiExpenseSuggestionModelSchema = z.object({
+  summary: z.string(),
+  budget: modelBudgetSchema,
+  expenses: z.array(modelExpenseSchema),
+});
+
+export const aiBillScanModelSchema = z.object({
+  isReceipt: z.boolean(),
+  title: z.string(),
+  amount: z.number(),
+  currency: z.string(),
+  date: z.string(),
+  category: expenseCategorySchema,
+  notes: z.string(),
+  confidence: z.enum(["high", "medium", "low"]),
+});
+
 export type AiTripDraft = z.infer<typeof aiTripDraftSchema>;
+export type AiTripClarify = z.infer<typeof aiTripClarifySchema>;
+export type AiDraftActivity = z.infer<typeof aiDraftActivitySchema>;
+export type AiDraftBudget = z.infer<typeof aiDraftBudgetSchema>;
+export type AiDraftExpense = z.infer<typeof aiDraftExpenseSchema>;
+export type AiExpenseSuggestion = z.infer<typeof aiExpenseSuggestionSchema>;
+export type AiBillScanResult = z.infer<typeof aiBillScanResultSchema>;
 export type AiRevisionOperation = z.infer<typeof aiRevisionOperationSchema>;
 export type AiItineraryRevision = z.infer<typeof aiItineraryRevisionSchema>;

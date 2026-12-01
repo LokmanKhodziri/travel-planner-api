@@ -83,6 +83,14 @@ app.use(
   }),
 );
 app.use(cookieParser());
+const billScanRaw = express.raw({ type: "image/*", limit: "8mb" });
+app.use((req, res, next) => {
+  if (/^\/api\/ai\/trips\/[^/]+\/expenses\/scan\/?$/.test(req.path)) {
+    billScanRaw(req, res, next);
+    return;
+  }
+  next();
+});
 app.use(express.json());
 app.use(passport.initialize());
 
