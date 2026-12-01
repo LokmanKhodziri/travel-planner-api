@@ -12,9 +12,19 @@ const prodUrl =
 const prodHost = "ep-damp-credit-a1mgdrz9-pooler.example";
 
 test("database host is extracted without credentials", () => {
-  assert.equal(databaseHost(devUrl), "ep-wild-forest-a1z70rn4-pooler.example");
+  assert.equal(databaseHost(devUrl), "ep-wild-forest-a1z70rn4.example");
   assert.equal(databaseHost("not a url"), null);
   assert.equal(databaseHost(undefined), null);
+});
+
+test("isolation guard accepts a bare production host input", () => {
+  const error = databaseIsolationError({
+    databaseUrl: prodUrl,
+    nodeEnv: "development",
+    enforce: "true",
+    productionHost: "ep-damp-credit-a1mgdrz9-pooler.example",
+  });
+  assert.match(error ?? "", /production database host/);
 });
 
 test("isolation guard blocks a non-production service on the production host", () => {
