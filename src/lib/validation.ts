@@ -150,6 +150,10 @@ export const updateProfileSchema = z
         .nullable(),
     ),
     autoConvertCurrency: z.boolean().optional(),
+    notifyFollows: z.boolean().optional(),
+    notifyTripShares: z.boolean().optional(),
+    notifyTripInvites: z.boolean().optional(),
+    notifyTripComments: z.boolean().optional(),
     discoverable: z.boolean().optional(),
     prayerMethod: z.coerce.number().int().min(0).max(23).optional(),
     asrSchool: z.coerce.number().int().min(0).max(1).optional(),
@@ -264,6 +268,10 @@ export const duplicateTripSchema = z.object({
   title: requiredText(200, "Title").optional(),
   startDate: optionalDate,
   endDate: optionalDate,
+});
+
+export const updateTripVisibilitySchema = z.object({
+  visibility: z.enum(["PRIVATE", "FOLLOWERS"]),
 });
 
 export const addLocationSchema = z
@@ -597,8 +605,28 @@ export const feedbackSchema = z.object({
   page: z.string().trim().max(500).optional(),
 });
 
+export const createTripCommentSchema = z.object({
+  body: requiredText(1000, "Comment"),
+  parentId: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().min(1).max(100).optional().nullable(),
+  ),
+});
+
 export const markNotificationsReadSchema = z.object({
   ids: z.array(z.string().trim().min(1)).max(100).optional(),
+});
+
+export const reportUserSchema = z.object({
+  reason: z.enum(["SPAM", "HARASSMENT", "IMPERSONATION", "OTHER"]),
+  details: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().max(1000).optional().nullable(),
+  ),
+});
+
+export const updateReportSchema = z.object({
+  status: z.enum(["OPEN", "RESOLVED"]),
 });
 
 export const dateOptionSchema = z

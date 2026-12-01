@@ -7,8 +7,12 @@ import {
 } from "../lib/username.js";
 import {
   addTripMemberSchema,
+  createTripCommentSchema,
   markNotificationsReadSchema,
+  reportUserSchema,
   updateProfileSchema,
+  updateReportSchema,
+  updateTripVisibilitySchema,
 } from "../lib/validation.js";
 
 test("usernames are normalized and validated", () => {
@@ -44,6 +48,48 @@ test("profile update rejects invalid and reserved usernames", () => {
   assert.equal(
     updateProfileSchema.safeParse({ username: "ab" }).success,
     false,
+  );
+});
+
+test("profile notification preferences accept booleans", () => {
+  const parsed = updateProfileSchema.parse({
+    notifyFollows: false,
+    notifyTripShares: false,
+    notifyTripInvites: true,
+  });
+  assert.equal(parsed.notifyFollows, false);
+  assert.equal(parsed.notifyTripShares, false);
+  assert.equal(parsed.notifyTripInvites, true);
+  assert.equal(
+    updateProfileSchema.safeParse({ notifyFollows: "no" }).success,
+    false,
+  );
+  assert.equal(
+    updateProfileSchema.parse({ notifyTripComments: false }).notifyTripComments,
+    false,
+  );
+});
+
+test("trip comments require a short non-empty body", () => {
+  assert.deepEqual(createTripCommentSchema.parse({ body: "  Looks great  " }), {
+    body: "Looks great",
+  });
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "   " }).success,
+    false,
+  );
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "x".repeat(1001) }).success,
+    false,
+  );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "comment_1" })
+      .parentId,
+    "comment_1",
+  );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "" }).parentId,
+    null,
   );
 });
 
@@ -95,6 +141,54 @@ test("notification read payload accepts all or a bounded list", () => {
     markNotificationsReadSchema.safeParse({
       ids: Array.from({ length: 101 }, (_, index) => `n${index}`),
     }).success,
+    false,
+  );
+});
+
+test("traveler reports require a known reason and bounded details", () => {
+  assert.deepEqual(reportUserSchema.parse({ reason: "SPAM" }), {
+    reason: "SPAM",
+  });
+  assert.deepEqual(
+    reportUserSchema.parse({
+      reason: "HARASSMENT",
+      details: "  Repeated unwanted messages.  ",
+    }),
+    { reason: "HARASSMENT", details: "Repeated unwanted messages." },
+  );
+  assert.equal(
+    reportUserSchema.parse({ reason: "OTHER", details: "" }).details,
+    null,
+  );
+  assert.equal(
+    reportUserSchema.safeParse({ reason: "UNKNOWN" }).success,
+    false,
+  );
+  assert.equal(
+    reportUserSchema.safeParse({
+      reason: "OTHER",
+      details: "x".repeat(1001),
+    }).success,
+    false,
+  );
+});
+
+test("admin report updates only accept open or resolved", () => {
+  assert.deepEqual(updateReportSchema.parse({ status: "RESOLVED" }), {
+    status: "RESOLVED",
+  });
+  assert.equal(
+    updateReportSchema.safeParse({ status: "DELETED" }).success,
+    false,
+  );
+});
+
+test("trip visibility only accepts private or followers", () => {
+  assert.deepEqual(updateTripVisibilitySchema.parse({ visibility: "FOLLOWERS" }), {
+    visibility: "FOLLOWERS",
+  });
+  assert.equal(
+    updateTripVisibilitySchema.safeParse({ visibility: "PUBLIC" }).success,
     false,
   );
 });

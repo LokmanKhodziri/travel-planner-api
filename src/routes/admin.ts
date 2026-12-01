@@ -4,11 +4,17 @@ import {
   ACCESS_TOKEN_MINUTES,
   REFRESH_TOKEN_DAYS,
   SESSION_TIMEOUT_MINUTES,
+  type AuthRequest,
 } from "../middleware/auth.js";
 import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
 import { prisma } from "../lib/prisma.js";
 import { paginate, toPagination } from "../lib/pagination.js";
-import { paginationQuerySchema, parseQuery } from "../lib/validation.js";
+import {
+  paginationQuerySchema,
+  parseBody,
+  parseQuery,
+  updateReportSchema,
+} from "../lib/validation.js";
 import { findNearbyHalal, findNearbyMosques, getPlacesProvider, type NearbyPlace } from "../services/places.js";
 
 const router = Router();
@@ -91,15 +97,17 @@ async function buildNearbyAdminRows(
 
 router.get("/summary", async (_req, res) => {
   try {
-    const [users, trips, locations, activities, activeSessions] = await Promise.all([
-      prisma.user.count(),
-      prisma.trip.count(),
-      prisma.location.count(),
-      prisma.itineraryActivity.count(),
-      prisma.session.count({ where: { expires: { gt: new Date() } } }),
-    ]);
+    const [users, trips, locations, activities, activeSessions, openReports] =
+      await Promise.all([
+        prisma.user.count(),
+        prisma.trip.count(),
+        prisma.location.count(),
+        prisma.itineraryActivity.count(),
+        prisma.session.count({ where: { expires: { gt: new Date() } } }),
+        prisma.userReport.count({ where: { status: "OPEN" } }),
+      ]);
 
-    res.json({ users, trips, locations, activities, activeSessions });
+    res.json({ users, trips, locations, activities, activeSessions, openReports });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load admin summary" });
@@ -261,6 +269,86 @@ router.get("/feedback", async (req, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to load feedback" });
+  }
+});
+
+router.get("/reports", async (req, res) => {
+  try {
+    const query = parseQuery(paginationQuerySchema, req, res);
+    if (!query) return;
+
+    const { page, limit } = query;
+    const [total, reports] = await Promise.all([
+      prisma.userReport.count(),
+      prisma.userReport.findMany({
+        orderBy: [{ status: "asc" }, { createdAt: "desc" }],
+        take: limit,
+        skip: (page - 1) * limit,
+        select: {
+          id: true,
+          reason: true,
+          details: true,
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+          reporter: {
+            select: { id: true, email: true, name: true, username: true },
+          },
+          reported: {
+            select: { id: true, email: true, name: true, username: true },
+          },
+        },
+      }),
+    ]);
+
+    res.json(paginate(reports, total, toPagination(page, limit)));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load reports" });
+  }
+});
+
+router.patch("/reports/:reportId", async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(updateReportSchema, req, res);
+    if (!body) return;
+
+    const existing = await prisma.userReport.findUnique({
+      where: { id: req.params.reportId as string },
+      select: { id: true },
+    });
+    if (!existing) {
+      res.status(404).json({ error: "Report not found" });
+      return;
+    }
+
+    const report = await prisma.userReport.update({
+      where: { id: existing.id },
+      data: {
+        status: body.status,
+        resolvedAt: body.status === "RESOLVED" ? new Date() : null,
+        resolvedBy: body.status === "RESOLVED" ? req.user!.id : null,
+      },
+      select: {
+        id: true,
+        reason: true,
+        details: true,
+        status: true,
+        createdAt: true,
+        resolvedAt: true,
+        reporter: {
+          select: { id: true, email: true, name: true, username: true },
+        },
+        reported: {
+          select: { id: true, email: true, name: true, username: true },
+        },
+      },
+    });
+
+    res.json(report);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update report" });
   }
 });
 
