@@ -3,10 +3,15 @@ import "./instrument.js";
 import "./services/job-handlers.js";
 import app from "./app.js";
 import { startJobWorker, stopJobWorker } from "./services/jobs.js";
+import {
+  databaseHost,
+  databaseIsolationError,
+} from "./lib/database-guard.js";
 
 const PORT = Number(process.env.PORT) || 4000;
 const HOST = process.env.HOST ?? "0.0.0.0";
 const NODE_ENV = process.env.NODE_ENV ?? "development";
+const DB_HOST = databaseHost(process.env.DATABASE_URL);
 
 const required = ["DATABASE_URL", "JWT_SECRET"];
 const missing = required.filter((key) => !process.env[key]);
@@ -16,6 +21,27 @@ if (missing.length > 0) {
       level: "error",
       message: `Missing required environment variables: ${missing.join(", ")}`,
     }),
+  );
+  process.exit(1);
+}
+
+console.log(
+  JSON.stringify({
+    level: "info",
+    message: "Database target",
+    host: DB_HOST ?? "unparseable DATABASE_URL",
+  }),
+);
+
+const isolationError = databaseIsolationError({
+  databaseUrl: process.env.DATABASE_URL,
+  nodeEnv: NODE_ENV,
+  enforce: process.env.ENFORCE_DATABASE_ISOLATION,
+  productionHost: process.env.PRODUCTION_DATABASE_HOST,
+});
+if (isolationError) {
+  console.error(
+    JSON.stringify({ level: "error", message: isolationError, host: DB_HOST }),
   );
   process.exit(1);
 }
