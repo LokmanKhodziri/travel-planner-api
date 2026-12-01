@@ -234,6 +234,7 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
+| `GET` | `/api/trips/:id/activity` | Recent membership, role and sharing activity |
 | `GET` | `/api/trips/:id/comments` | Comments visible to trip members |
 | `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner |
 | `PATCH` | `/api/trips/:id/comments/:commentId` | Edit your own comment |

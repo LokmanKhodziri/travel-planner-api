@@ -11,6 +11,7 @@ import {
   parseBody,
   updateTripMemberSchema,
 } from "../lib/validation.js";
+import { recordTripEvent } from "../lib/trip-events.js";
 
 const router = Router({ mergeParams: true });
 
@@ -21,6 +22,14 @@ const ROLE_ORDER: Record<string, number> = {
   EDITOR: 1,
   VIEWER: 2,
 };
+
+function displayName(user: {
+  name: string | null;
+  username: string | null;
+  email: string;
+}) {
+  return user.name?.trim() || user.username || user.email;
+}
 
 const memberSelect = {
   id: true,
@@ -158,6 +167,16 @@ router.post("/", async (req: AuthRequest, res) => {
       console.error("Failed to create trip-member notification:", notificationError);
     }
 
+    void recordTripEvent({
+      tripId: trip.id,
+      actorId: req.user!.id,
+      type: "MEMBER_ADDED",
+      metadata: {
+        memberName: displayName(user),
+        role: body.role,
+      },
+    });
+
     res.status(201).json(member);
   } catch (e) {
     console.error(e);
@@ -176,7 +195,11 @@ router.patch("/:memberId", async (req: AuthRequest, res) => {
 
     const existing = await prisma.tripMember.findFirst({
       where: { id: req.params.memberId as string, tripId: trip.id },
-      select: { id: true, role: true },
+      select: {
+        id: true,
+        role: true,
+        user: { select: { name: true, username: true, email: true } },
+      },
     });
     if (!existing) {
       res.status(404).json({ error: "Trip member not found" });
@@ -192,6 +215,18 @@ router.patch("/:memberId", async (req: AuthRequest, res) => {
       data: { role: body.role },
       select: memberSelect,
     });
+
+    void recordTripEvent({
+      tripId: trip.id,
+      actorId: req.user!.id,
+      type: "ROLE_CHANGED",
+      metadata: {
+        memberName: displayName(existing.user),
+        fromRole: existing.role,
+        toRole: body.role,
+      },
+    });
+
     res.json(member);
   } catch (e) {
     console.error(e);
@@ -205,7 +240,12 @@ router.delete("/:memberId", async (req: AuthRequest, res) => {
     const tripId = req.params.tripId as string;
     const member = await prisma.tripMember.findFirst({
       where: { id: req.params.memberId as string, tripId },
-      select: { id: true, userId: true, role: true },
+      select: {
+        id: true,
+        userId: true,
+        role: true,
+        user: { select: { name: true, username: true, email: true } },
+      },
     });
     if (!member) {
       res.status(404).json({ error: "Trip member not found" });
@@ -244,6 +284,16 @@ router.delete("/:memberId", async (req: AuthRequest, res) => {
     } catch (notificationError) {
       console.error("Failed to remove trip-member notification:", notificationError);
     }
+
+    void recordTripEvent({
+      tripId,
+      actorId: req.user!.id,
+      type: "MEMBER_REMOVED",
+      metadata: {
+        memberName: displayName(member.user),
+        left: member.userId === req.user!.id,
+      },
+    });
 
     res.json({ success: true });
   } catch (e) {

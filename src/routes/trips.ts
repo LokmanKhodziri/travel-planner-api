@@ -14,6 +14,7 @@ import {
   notifyTripOwner,
   serializeComment,
 } from "../lib/trip-comments.js";
+import { recordTripEvent } from "../lib/trip-events.js";
 import { buildTripCalendar } from "../lib/ics.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
 import {
@@ -968,7 +969,7 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
           ? {}
           : tripMemberFilter(req.user!.id, [...MANAGE_ROLES])),
       },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, visibility: true },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -980,6 +981,18 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
       data: { visibility: body.visibility },
       select: { id: true, visibility: true },
     });
+
+    if (trip.visibility !== updated.visibility) {
+      void recordTripEvent({
+        tripId: trip.id,
+        actorId: req.user!.id,
+        type:
+          updated.visibility === "FOLLOWERS"
+            ? "SHARED_FOLLOWERS"
+            : "SHARING_STOPPED",
+        metadata: { visibility: updated.visibility },
+      });
+    }
 
     try {
       if (body.visibility === "FOLLOWERS") {
@@ -1022,6 +1035,59 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update trip visibility" });
+  }
+});
+
+// GET /api/trips/:id/activity – recent membership and sharing activity.
+router.get("/:id/activity", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const events = await prisma.tripEvent.findMany({
+      where: { tripId: trip.id },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: {
+        id: true,
+        type: true,
+        metadata: true,
+        createdAt: true,
+        actor: {
+          select: { id: true, username: true, name: true, image: true },
+        },
+      },
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json(
+      events.map((event) => ({
+        id: event.id,
+        type: event.type,
+        metadata: event.metadata,
+        createAt: event.createdAt.toISOString(),
+        actor: {
+          id: event.actor.id,
+          username: event.actor.username ?? "",
+          name: event.actor.name,
+          image: event.actor.image,
+        },
+      })),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load trip activity" });
   }
 });
 
