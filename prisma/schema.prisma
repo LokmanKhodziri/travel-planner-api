@@ -325,6 +325,8 @@ model Trip {
   destinationLng  Float?
   travelers       String[] @default([])
   localCurrency   String?
+  timeZone        String?
+  aiMemory        Json?
   isDraft         Boolean  @default(false)
   visibility      TripVisibility @default(PRIVATE)
   shareToken      String?  @unique

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   aiApplyRevisionSchema,
+  aiBillScanResultSchema,
+  aiExpenseSuggestionSchema,
   aiRevisionOperationSchema,
   aiTripDraftRequestSchema,
   aiTripDraftSchema,
@@ -55,6 +57,83 @@ test("AI trip drafts require valid dates, times and currency", () => {
   );
   assert.equal(
     aiTripDraftSchema.safeParse({ ...draft, currency: "LIRA" }).success,
+    false,
+  );
+});
+
+test("AI drafts accept a timezone, budget and itemized expenses", () => {
+  const parsed = aiTripDraftSchema.parse({
+    ...draft,
+    timeZone: "Europe/Istanbul",
+    budget: {
+      totalAmount: 12_000,
+      categoryBudgets: { FOOD: 3_000, TRANSPORT: 4_000 },
+    },
+    expenses: [
+      {
+        title: "Airport transfer",
+        category: "TRANSPORT",
+        amount: 450,
+        date: "2026-04-10",
+      },
+    ],
+  });
+  assert.equal(parsed.timeZone, "Europe/Istanbul");
+  assert.equal(parsed.budget?.totalAmount, 12_000);
+  assert.equal(parsed.expenses?.[0].category, "TRANSPORT");
+  assert.equal(
+    aiTripDraftSchema.safeParse({
+      ...draft,
+      expenses: [
+        { title: "Bad", category: "MISC", amount: 10, date: "2026-04-10" },
+      ],
+    }).success,
+    false,
+  );
+});
+
+test("AI expense suggestions require a budget and valid expenses", () => {
+  const parsed = aiExpenseSuggestionSchema.parse({
+    summary: "A comfortable three-day budget.",
+    budget: { totalAmount: 3_000, categoryBudgets: { FOOD: 900 } },
+    expenses: [
+      {
+        title: "Halal dinner",
+        category: "FOOD",
+        amount: 120,
+        date: "2026-04-10",
+      },
+    ],
+  });
+  assert.equal(parsed.expenses.length, 1);
+  assert.equal(
+    aiExpenseSuggestionSchema.safeParse({
+      summary: "x",
+      budget: { totalAmount: 0 },
+      expenses: [],
+    }).success,
+    false,
+  );
+});
+
+test("AI bill scans require a real amount, currency and date", () => {
+  const parsed = aiBillScanResultSchema.parse({
+    isReceipt: true,
+    title: "Nasi Kandar Pelita",
+    amount: 46.5,
+    currency: "MYR",
+    date: "2026-12-01",
+    category: "FOOD",
+    notes: "",
+    confidence: "high",
+  });
+  assert.equal(parsed.amount, 46.5);
+  assert.equal(
+    aiBillScanResultSchema.safeParse({ ...parsed, currency: "RM" }).success,
+    false,
+  );
+  assert.equal(
+    aiBillScanResultSchema.safeParse({ ...parsed, date: "01/12/2026" }).success,
     false,
   );
 });
