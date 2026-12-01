@@ -93,10 +93,27 @@ test("AI drafts accept a timezone, budget and itemized expenses", () => {
   );
 });
 
-test("AI expense suggestions require a budget and valid expenses", () => {
+test("AI budget plans require a tier, day allocations and totals", () => {
   const parsed = aiExpenseSuggestionSchema.parse({
     summary: "A comfortable three-day budget.",
+    tier: "comfort",
+    tierNotes: "Comfort: metro and taxi mix, 4-star stays, mid-range halal food.",
+    totalBudget: 3_000,
     budget: { totalAmount: 3_000, categoryBudgets: { FOOD: 900 } },
+    dayAllocations: [
+      {
+        date: "2026-04-10",
+        amount: 1_500,
+        focus: "Old city and mosques",
+        transport: "Metro and walking",
+      },
+      {
+        date: "2026-04-11",
+        amount: 1_500,
+        focus: "Bosphorus day",
+        transport: "Tram and ferry",
+      },
+    ],
     expenses: [
       {
         title: "Halal dinner",
@@ -105,8 +122,11 @@ test("AI expense suggestions require a budget and valid expenses", () => {
         date: "2026-04-10",
       },
     ],
+    warnings: [],
+    suggestions: ["Use the metro for the old city."],
   });
   assert.equal(parsed.expenses.length, 1);
+  assert.equal(parsed.dayAllocations.length, 2);
   assert.equal(
     aiExpenseSuggestionSchema.safeParse({
       summary: "x",
