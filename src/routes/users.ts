@@ -235,6 +235,76 @@ router.get("/blocks", requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+// GET /api/users/suggestions – friends-of-friends the viewer may know.
+router.get(
+  "/suggestions",
+  requireAuth,
+  userSearchLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const following = await prisma.follow.findMany({
+        where: { followerId: req.user!.id },
+        select: { followingId: true },
+      });
+      const followingIds = following.map((row) => row.followingId);
+      if (followingIds.length === 0) {
+        res.json([]);
+        return;
+      }
+
+      const blocked = await blockedUserIds(req.user!.id);
+      const excluded = new Set([
+        req.user!.id,
+        ...followingIds,
+        ...blocked,
+      ]);
+
+      const grouped = await prisma.follow.groupBy({
+        by: ["followingId"],
+        where: {
+          followerId: { in: followingIds },
+          followingId: { notIn: [...excluded] },
+        },
+        _count: { followingId: true },
+        orderBy: { _count: { followingId: "desc" } },
+        take: 20,
+      });
+
+      const ids = grouped.map((row) => row.followingId);
+      if (ids.length === 0) {
+        res.json([]);
+        return;
+      }
+
+      const users = await prisma.user.findMany({
+        where: {
+          id: { in: ids },
+          username: { not: null },
+          discoverable: true,
+        },
+        select: publicUserSelect,
+      });
+      const byId = new Map(users.map((user) => [user.id, user]));
+
+      res.json(
+        grouped.flatMap((row) => {
+          const user = byId.get(row.followingId);
+          if (!user) return [];
+          return [
+            {
+              ...serializeUser(user),
+              mutualCount: row._count.followingId,
+            },
+          ];
+        }),
+      );
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to load suggestions" });
+    }
+  },
+);
+
 // GET /api/users/:username – public profile, optionally enriched for viewers.
 router.get("/:username", optionalAuth, async (req: AuthRequest, res) => {
   try {
@@ -589,21 +659,28 @@ router.post(
           select: { notifyFollows: true },
         });
         if (recipient?.notifyFollows) {
-          await prisma.notification.upsert({
+          const existing = await prisma.notification.findFirst({
             where: {
-              userId_actorId_type: {
-                userId: user.id,
-                actorId: req.user!.id,
-                type: "FOLLOW",
-              },
-            },
-            create: {
               userId: user.id,
               actorId: req.user!.id,
               type: "FOLLOW",
             },
-            update: {},
+            select: { id: true },
           });
+          if (existing) {
+            await prisma.notification.update({
+              where: { id: existing.id },
+              data: { readAt: null, createdAt: new Date() },
+            });
+          } else {
+            await prisma.notification.create({
+              data: {
+                userId: user.id,
+                actorId: req.user!.id,
+                type: "FOLLOW",
+              },
+            });
+          }
         }
       } catch (notificationError) {
         // Notifications are best-effort; the follow itself must succeed.

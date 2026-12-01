@@ -159,6 +159,7 @@ accept an optional access token so they can include the viewer's follow state.
 | `GET` | `/api/users/:username/following` | Public following list with viewer follow state |
 | `POST` | `/api/users/:username/follow` | Follow a traveler (one-way; mutual follows are friends) |
 | `DELETE` | `/api/users/:username/follow` | Unfollow a traveler |
+| `GET` | `/api/users/suggestions` | Friends-of-friends the viewer may know, with mutual counts |
 | `GET` | `/api/users/blocks` | Accounts the viewer has blocked |
 | `POST` | `/api/users/:username/block` | Block a traveler and remove follows/notifications in both directions |
 | `DELETE` | `/api/users/:username/block` | Unblock a traveler |

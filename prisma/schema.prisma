@@ -121,9 +121,7 @@ model Notification {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  // Kept for existing follow-notification upserts.
-  @@unique([userId, actorId, type])
-  // One notification per follower per shared trip.
+  // One notification per recipient, actor, type and trip.
   @@unique([userId, actorId, type, tripId])
   @@index([userId, readAt, createdAt])
   @@index([actorId])
