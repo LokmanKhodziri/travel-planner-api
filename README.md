@@ -167,6 +167,8 @@ accept an optional access token so they can include the viewer's follow state.
 | `GET` | `/api/users/:username/trips` | Plans the owner shared with followers; requires a follow (self always allowed) |
 | `GET` | `/api/users/:username/trips/:tripId` | Read-only follower itinerary; excludes expenses, budgets and suggestions |
 | `POST` | `/api/users/:username/trips/:tripId/copy` | Copy a follower-shared plan into the viewer's account as a private trip |
+| `GET` | `/api/users/:username/trips/:tripId/comments` | Follower-visible comments on a shared plan |
+| `POST` | `/api/users/:username/trips/:tripId/comments` | Comment as a follower and alert the owner |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
@@ -192,8 +194,8 @@ trip, and turning sharing off removes those notifications. Adding a trip member
 creates one trip-invite notification; removing or leaving the trip deletes it.
 Unfollowing removes the matching follow and shared-plan notifications.
 Notifications cascade when either account or the trip is deleted. Users can mute
-new follower, shared-plan or trip-invite alerts from their profile; existing
-notifications are unchanged.
+new follower, shared-plan, trip-invite or trip-comment alerts from their profile;
+existing notifications are unchanged.
 
 ## Health and observability
 
@@ -230,6 +232,8 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
+| `GET` | `/api/trips/:id/comments` | Comments visible to trip members |
+| `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner |
 | `PATCH` | `/api/trips/:id/visibility` | Owner shares the plan with followers (`PRIVATE` or `FOLLOWERS`) |
 | `GET` | `/api/trips/:id/suggestions` | Owner/admin suggestion inbox |
 | `PATCH` | `/api/trips/:id/suggestions/:suggestionId` | Resolve or reopen a suggestion |

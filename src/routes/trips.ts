@@ -9,9 +9,15 @@ import {
   createTripCopy,
   duplicateTripInclude,
 } from "../lib/duplicate-trip.js";
+import {
+  commentSelect,
+  notifyTripOwner,
+  serializeComment,
+} from "../lib/trip-comments.js";
 import { buildTripCalendar } from "../lib/ics.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
 import {
+  commentLimit,
   demoTripLimit,
   duplicateTripLimit,
 } from "../middleware/rate-limit.js";
@@ -23,6 +29,7 @@ import {
 } from "../lib/trip-access.js";
 import {
   addLocationSchema,
+  createTripCommentSchema,
   createTripSchema,
   duplicateTripSchema,
   parseBody,
@@ -758,6 +765,81 @@ router.post("/:id/set-dates", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to set the trip dates" });
+  }
+});
+
+// GET /api/trips/:id/comments – comments for trip members and the owner.
+router.get("/:id/comments", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comments = await prisma.tripComment.findMany({
+      where: { tripId: trip.id },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+      select: commentSelect,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(comments.map(serializeComment));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load comments" });
+  }
+});
+
+// POST /api/trips/:id/comments – comment as a trip member.
+router.post("/:id/comments", commentLimit, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(createTripCommentSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comment = await prisma.tripComment.create({
+      data: {
+        tripId: trip.id,
+        userId: req.user!.id,
+        body: body.body,
+      },
+      select: commentSelect,
+    });
+
+    void notifyTripOwner({
+      tripId: trip.id,
+      ownerId: trip.userId,
+      actorId: req.user!.id,
+    }).catch((notificationError) => {
+      console.error("Failed to notify trip owner:", notificationError);
+    });
+
+    res.status(201).json(serializeComment(comment));
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to post comment" });
   }
 });
 

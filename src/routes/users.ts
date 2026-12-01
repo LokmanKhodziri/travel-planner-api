@@ -6,6 +6,7 @@ import {
 } from "../middleware/auth.js";
 import {
   blockLimit,
+  commentLimit,
   duplicateTripLimit,
   followLimit,
   reportLimit,
@@ -17,7 +18,16 @@ import {
   createTripCopy,
   duplicateTripInclude,
 } from "../lib/duplicate-trip.js";
-import { parseBody, reportUserSchema } from "../lib/validation.js";
+import {
+  createTripCommentSchema,
+  parseBody,
+  reportUserSchema,
+} from "../lib/validation.js";
+import {
+  commentSelect,
+  notifyTripOwner,
+  serializeComment,
+} from "../lib/trip-comments.js";
 
 const router = Router();
 
@@ -615,6 +625,150 @@ router.post(
     } catch (e) {
       console.error(e);
       res.status(500).json({ error: "Failed to copy the trip" });
+    }
+  },
+);
+
+// GET /api/users/:username/trips/:tripId/comments – follower-visible comments.
+router.get(
+  "/:username/trips/:tripId/comments",
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (
+        req.user!.id !== user.id &&
+        (await isBlockedBetween(req.user!.id, user.id))
+      ) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      if (req.user!.id !== user.id) {
+        const follows = await prisma.follow.findUnique({
+          where: {
+            followerId_followingId: {
+              followerId: req.user!.id,
+              followingId: user.id,
+            },
+          },
+          select: { followerId: true },
+        });
+        if (!follows) {
+          res.status(404).json({ error: "Trip not found" });
+          return;
+        }
+      }
+
+      const trip = await prisma.trip.findFirst({
+        where: {
+          id: req.params.tripId as string,
+          userId: user.id,
+          visibility: "FOLLOWERS",
+        },
+        select: { id: true },
+      });
+      if (!trip) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      const comments = await prisma.tripComment.findMany({
+        where: { tripId: trip.id },
+        orderBy: { createdAt: "asc" },
+        take: 100,
+        select: commentSelect,
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json(comments.map(serializeComment));
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to load comments" });
+    }
+  },
+);
+
+// POST /api/users/:username/trips/:tripId/comments – comment as a follower.
+router.post(
+  "/:username/trips/:tripId/comments",
+  requireAuth,
+  commentLimit,
+  async (req: AuthRequest, res) => {
+    try {
+      const body = parseBody(createTripCommentSchema, req, res);
+      if (!body) return;
+
+      const user = await findPublicUser(
+        normalizeUsername(String(req.params.username ?? "")),
+      );
+      if (!user) {
+        res.status(404).json({ error: "Traveler not found" });
+        return;
+      }
+      if (
+        req.user!.id !== user.id &&
+        (await isBlockedBetween(req.user!.id, user.id))
+      ) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      if (req.user!.id !== user.id) {
+        const follows = await prisma.follow.findUnique({
+          where: {
+            followerId_followingId: {
+              followerId: req.user!.id,
+              followingId: user.id,
+            },
+          },
+          select: { followerId: true },
+        });
+        if (!follows) {
+          res.status(404).json({ error: "Trip not found" });
+          return;
+        }
+      }
+
+      const trip = await prisma.trip.findFirst({
+        where: {
+          id: req.params.tripId as string,
+          userId: user.id,
+          visibility: "FOLLOWERS",
+        },
+        select: { id: true, userId: true },
+      });
+      if (!trip) {
+        res.status(404).json({ error: "Trip not found" });
+        return;
+      }
+
+      const comment = await prisma.tripComment.create({
+        data: {
+          tripId: trip.id,
+          userId: req.user!.id,
+          body: body.body,
+        },
+        select: commentSelect,
+      });
+
+      void notifyTripOwner({
+        tripId: trip.id,
+        ownerId: trip.userId,
+        actorId: req.user!.id,
+      }).catch((notificationError) => {
+        console.error("Failed to notify trip owner:", notificationError);
+      });
+
+      res.status(201).json(serializeComment(comment));
+    } catch (e) {
+      console.error(e);
+      res.status(500).json({ error: "Failed to post comment" });
     }
   },
 );

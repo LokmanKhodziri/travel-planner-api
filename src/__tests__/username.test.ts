@@ -7,6 +7,7 @@ import {
 } from "../lib/username.js";
 import {
   addTripMemberSchema,
+  createTripCommentSchema,
   markNotificationsReadSchema,
   reportUserSchema,
   updateProfileSchema,
@@ -61,6 +62,24 @@ test("profile notification preferences accept booleans", () => {
   assert.equal(parsed.notifyTripInvites, true);
   assert.equal(
     updateProfileSchema.safeParse({ notifyFollows: "no" }).success,
+    false,
+  );
+  assert.equal(
+    updateProfileSchema.parse({ notifyTripComments: false }).notifyTripComments,
+    false,
+  );
+});
+
+test("trip comments require a short non-empty body", () => {
+  assert.deepEqual(createTripCommentSchema.parse({ body: "  Looks great  " }), {
+    body: "Looks great",
+  });
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "   " }).success,
+    false,
+  );
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "x".repeat(1001) }).success,
     false,
   );
 });

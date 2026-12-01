@@ -65,6 +65,7 @@ enum NotificationType {
   FOLLOW
   TRIP_SHARED
   TRIP_ADDED
+  TRIP_COMMENT
 }
 
 enum ReportReason {
@@ -108,6 +109,20 @@ model UserReport {
   @@index([reportedId])
 }
 
+model TripComment {
+  id        String   @id @default(cuid())
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId    String
+  author    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tripId, createdAt])
+  @@index([userId])
+}
+
 model Notification {
   id        String           @id @default(cuid())
   type      NotificationType @default(FOLLOW)
@@ -146,6 +161,7 @@ model User {
   notifyFollows           Boolean                  @default(true)
   notifyTripShares        Boolean                  @default(true)
   notifyTripInvites       Boolean                  @default(true)
+  notifyTripComments      Boolean                  @default(true)
   prayerMethod            Int                      @default(2)
   asrSchool               Int                      @default(0)
   highLatitudeRule        Int?
@@ -155,6 +171,7 @@ model User {
   tripMemberships         TripMember[]
   followers               Follow[]                 @relation("FollowTarget")
   following               Follow[]                 @relation("FollowSource")
+  tripComments            TripComment[]
   notifications           Notification[]           @relation("NotificationRecipient")
   notificationActions     Notification[]           @relation("NotificationActor")
   blocksMade              Block[]                  @relation("Blocking")
@@ -292,6 +309,7 @@ model Trip {
   members     TripMember[]
   notifications Notification[]
   dateOptions TripDateOption[]
+  comments    TripComment[]
 
   createAt DateTime  @default(now())
   updateAt DateTime? @updatedAt

@@ -35,6 +35,7 @@ const userSelect = {
   notifyFollows: true,
   notifyTripShares: true,
   notifyTripInvites: true,
+  notifyTripComments: true,
   prayerMethod: true,
   asrSchool: true,
   highLatitudeRule: true,
@@ -68,6 +69,7 @@ function serializeUser(
     notifyFollows: boolean;
     notifyTripShares: boolean;
     notifyTripInvites: boolean;
+    notifyTripComments: boolean;
     prayerMethod: number;
     asrSchool: number;
     highLatitudeRule: number | null;
@@ -91,6 +93,7 @@ function serializeUser(
     notifyFollows: user.notifyFollows,
     notifyTripShares: user.notifyTripShares,
     notifyTripInvites: user.notifyTripInvites,
+    notifyTripComments: user.notifyTripComments,
     prayerMethod: user.prayerMethod,
     asrSchool: user.asrSchool,
     highLatitudeRule: user.highLatitudeRule,
@@ -177,6 +180,7 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           notifyFollows: true,
           notifyTripShares: true,
           notifyTripInvites: true,
+          notifyTripComments: true,
           prayerMethod: true,
           asrSchool: true,
           highLatitudeRule: true,
@@ -248,6 +252,7 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       notifyFollows?: boolean;
       notifyTripShares?: boolean;
       notifyTripInvites?: boolean;
+      notifyTripComments?: boolean;
       discoverable?: boolean;
       prayerMethod?: number;
       asrSchool?: number;
@@ -300,6 +305,10 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
     if (body.notifyTripInvites !== undefined) {
       data.notifyTripInvites = body.notifyTripInvites;
+    }
+
+    if (body.notifyTripComments !== undefined) {
+      data.notifyTripComments = body.notifyTripComments;
     }
 
     if (body.discoverable !== undefined) {
