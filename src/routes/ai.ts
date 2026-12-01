@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { APICallError } from "ai";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { aiLimit } from "../middleware/rate-limit.js";
 import { getTripForRole, EDIT_ROLES } from "../lib/trip-access.js";
@@ -38,6 +39,26 @@ function handleAiError(res: import("express").Response, error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   if (message === "AI_NOT_CONFIGURED") {
     aiUnavailable(res);
+    return;
+  }
+  if (APICallError.isInstance(error)) {
+    if (error.statusCode === 429) {
+      res.status(429).json({
+        error: "The AI is busy right now. Please try again in a minute.",
+      });
+      return;
+    }
+    if (error.statusCode === 503) {
+      res.status(503).json({
+        error: "The AI provider is temporarily unavailable. Please retry shortly.",
+      });
+      return;
+    }
+  }
+  if (/aborted|timeout|timed out/i.test(message)) {
+    res.status(504).json({
+      error: "The AI took too long. Try a shorter or simpler request.",
+    });
     return;
   }
   console.error("AI planner error:", error);

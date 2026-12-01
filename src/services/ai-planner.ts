@@ -179,6 +179,7 @@ export async function generateTripDraft(input: {
   const { model } = resolveModel();
   const { output } = await generateText({
     model,
+    abortSignal: AbortSignal.timeout(60_000),
     output: Output.object({ schema: aiTripDraftModelSchema }),
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
@@ -325,6 +326,7 @@ export async function generateItineraryRevision(input: {
   const { model } = resolveModel();
   const { output } = await generateText({
     model,
+    abortSignal: AbortSignal.timeout(60_000),
     output: Output.object({ schema: aiItineraryRevisionModelSchema }),
     system: [
       "You revise an existing travel itinerary.",
