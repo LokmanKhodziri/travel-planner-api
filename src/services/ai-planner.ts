@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { APICallError, generateText, gateway, Output } from "ai";
 import { z } from "zod";
 import { Prisma } from "@prisma/client";
@@ -7,6 +8,7 @@ import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
+import { CACHE_TTL_MS, cached } from "../lib/ttl-cache.js";
 import { getPrayerTimings } from "./aladhan.js";
 import { geocodeAddress } from "./geocode.js";
 import {
@@ -39,6 +41,12 @@ import {
 } from "../lib/ai-schemas.js";
 
 type AiProvider = "gateway" | "google" | "openai" | "groq" | "anthropic";
+
+function aiCacheKey(scope: string, value: unknown) {
+  return `ai:${scope}:${createHash("sha256")
+    .update(JSON.stringify(value))
+    .digest("hex")}`;
+}
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
@@ -155,6 +163,7 @@ async function generateStructured(input: {
   system: string;
   prompt: string;
   maxOutputTokens?: number;
+  scope?: string;
 }) {
   const candidates = modelCandidates();
   let lastError: unknown;
@@ -162,7 +171,7 @@ async function generateStructured(input: {
 
   for (const candidate of candidates) {
     try {
-      const { output } = await generateText({
+      const result = await generateText({
         model: candidate.model,
         maxRetries: 0,
         maxOutputTokens: input.maxOutputTokens,
@@ -175,7 +184,18 @@ async function generateStructured(input: {
         system: input.system,
         prompt: input.prompt,
       });
-      if (output) return output;
+      if (result.output) {
+        const usage = result.usage;
+        console.info("AI usage", {
+          scope: input.scope ?? "structured",
+          provider: candidate.provider,
+          model: candidate.modelId,
+          inputTokens: usage?.inputTokens,
+          outputTokens: usage?.outputTokens,
+          totalTokens: usage?.totalTokens,
+        });
+        return result.output;
+      }
     } catch (error) {
       lastError = error;
       transient = isTransientAiError(error);
@@ -680,12 +700,12 @@ async function loadVerifiedPlaces(destination: string) {
 
     return [
       ...new Set([
-        ...activities.slice(0, 6).map((place) => format(place, "Activity")),
-        ...halal.slice(0, 4).map((place) => format(place, "Halal food")),
-        ...mosques.slice(0, 3).map((place) => format(place, "Mosque or surau")),
+        ...activities.slice(0, 5).map((place) => format(place, "Activity")),
+        ...halal.slice(0, 2).map((place) => format(place, "Halal food")),
+        ...mosques.slice(0, 1).map((place) => format(place, "Mosque or surau")),
       ]),
     ]
-      .slice(0, 14)
+      .slice(0, 8)
       .join("\n");
   } catch (error) {
     console.error(
@@ -719,6 +739,7 @@ async function generateBudgetEstimate(input: {
   try {
     const output = (await generateStructured({
       schema: aiBudgetEstimateModelSchema,
+      scope: "budget",
       system: [
         "You are Musafir-Go's travel budget planner.",
         "Estimate a realistic budget and 6-12 itemized expenses in the trip currency.",
@@ -767,8 +788,18 @@ export async function generateTripClarification(input: {
   if (!aiConfigured()) throw new Error("AI_NOT_CONFIGURED");
 
   const today = new Date().toISOString().slice(0, 10);
-  const output = (await generateStructured({
+  const clarifyCacheKey = aiCacheKey("clarify", {
+    prompt: input.prompt,
+    context: input.context,
+    startDate: input.startDate,
+    endDate: input.endDate,
+  });
+  const output = (await cached(
+    clarifyCacheKey,
+    CACHE_TTL_MS.aiClarify,
+    () => generateStructured({
     schema: aiTripClarifyModelSchema,
+    scope: "clarify",
     system: [
       "You are Musafir-Go's trip intake assistant for Muslim travelers.",
       "Analyse the request or a plan pasted from another AI.",
@@ -792,7 +823,7 @@ export async function generateTripClarification(input: {
     ]
       .filter(Boolean)
       .join("\n"),
-  })) as z.infer<typeof aiTripClarifyModelSchema>;
+  }))) as z.infer<typeof aiTripClarifyModelSchema>;
 
   const detected = output.detected;
   const cleanString = (value: string) => value.trim() || null;
@@ -932,16 +963,29 @@ export async function generateTripClarification(input: {
   });
 }
 
-export async function generateTripDraft(input: {
+interface TripDraftInput {
   prompt: string;
   context?: string;
   destination?: string;
+  variant?: number;
   answers?: { id: string; answer: string }[];
   startDate?: string | null;
   endDate?: string | null;
   travelers?: number;
   interests?: string[];
-}): Promise<AiTripDraft> {
+}
+
+export async function generateTripDraft(
+  input: TripDraftInput,
+): Promise<AiTripDraft> {
+  return cached(aiCacheKey("draft", input), CACHE_TTL_MS.aiDraft, () =>
+    generateTripDraftUncached(input),
+  );
+}
+
+async function generateTripDraftUncached(
+  input: TripDraftInput,
+): Promise<AiTripDraft> {
   if (!aiConfigured()) {
     throw new Error("AI_NOT_CONFIGURED");
   }
@@ -965,6 +1009,7 @@ export async function generateTripDraft(input: {
 
   const output = await generateStructured({
     schema: aiTripDraftModelSchema,
+    scope: "draft",
     maxOutputTokens: 5000,
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
@@ -1015,7 +1060,6 @@ export async function generateTripDraft(input: {
   });
 
   if (!output) throw new Error("The AI did not return an itinerary.");
-  // Providers return "" for unset fields; convert those before strict validation.
   const raw = output as z.infer<typeof aiTripDraftModelSchema>;
   const cleaned = {
     ...raw,
@@ -1031,30 +1075,47 @@ export async function generateTripDraft(input: {
       })),
     })),
   };
-  // normalizeDraft repairs ordering/casing and then validates with the strict schema.
+
   const itinerary = normalizeDraft({
     draft: cleaned as AiTripDraft,
     startDate: input.startDate,
     endDate: input.endDate,
   });
 
-  const estimate = await generateBudgetEstimate({
-    title: itinerary.title,
-    description: itinerary.description,
-    destinationCity: itinerary.destinationCity ?? null,
-    currency: itinerary.currency,
-    startDate: itinerary.startDate,
-    endDate: itinerary.endDate,
-    days: itinerary.days,
-    travelers: input.travelers,
-    notes: input.prompt,
-  });
+  return itinerary;
+}
 
-  return normalizeDraft({
-    draft: { ...itinerary, ...estimate },
-    startDate: input.startDate,
-    endDate: input.endDate,
-  });
+export async function estimateDraftBudget(input: {
+  draft: AiTripDraft;
+  travelers?: number;
+  notes?: string;
+}): Promise<{ budget: AiDraftBudget; expenses: AiDraftExpense[] }> {
+  const draft = normalizeDraft({ draft: input.draft });
+  return cached(
+    aiCacheKey("budget", {
+      draft,
+      travelers: input.travelers,
+      notes: input.notes,
+    }),
+    CACHE_TTL_MS.aiBudget,
+    async () => {
+      const estimate = await generateBudgetEstimate({
+        title: draft.title,
+        description: draft.description,
+        destinationCity: draft.destinationCity ?? null,
+        currency: draft.currency,
+        startDate: draft.startDate,
+        endDate: draft.endDate,
+        days: draft.days,
+        travelers: input.travelers,
+        notes: input.notes,
+      });
+      if (!estimate.budget || estimate.expenses.length === 0) {
+        throw new Error("The AI did not return a budget.");
+      }
+      return { budget: estimate.budget, expenses: estimate.expenses };
+    },
+  );
 }
 
 export async function createTripFromDraft(
@@ -1194,6 +1255,7 @@ export async function createTripFromDraft(
 export async function generateItineraryRevision(input: {
   tripId: string;
   instruction: string;
+  variant?: number;
 }): Promise<AiItineraryRevision> {
   if (!aiConfigured()) throw new Error("AI_NOT_CONFIGURED");
 
@@ -1238,8 +1300,27 @@ export async function generateItineraryRevision(input: {
     })
     .join("\n");
 
-  const output = (await generateStructured({
+  const revisionCacheKey = aiCacheKey("revision", {
+    tripId: input.tripId,
+    instruction: input.instruction,
+    variant: input.variant ?? 0,
+    timeZone,
+    memory,
+    activities: trip.activities.map((activity) => ({
+      id: activity.id,
+      title: activity.title,
+      description: activity.description,
+      address: activity.address,
+      startTime: activity.startTime.toISOString(),
+      endTime: activity.endTime.toISOString(),
+    })),
+  });
+  const output = (await cached(
+    revisionCacheKey,
+    CACHE_TTL_MS.aiRevision,
+    () => generateStructured({
     schema: aiItineraryRevisionModelSchema,
+    scope: "revision",
     system: [
       "You revise an existing travel itinerary.",
       "Return a short summary, a list of operations, and up to 5 short durable preferences the traveler expressed (memoryNotes).",
@@ -1266,7 +1347,7 @@ export async function generateItineraryRevision(input: {
     ]
       .filter(Boolean)
       .join("\n"),
-  })) as z.infer<typeof aiItineraryRevisionModelSchema>;
+  }))) as z.infer<typeof aiItineraryRevisionModelSchema>;
 
   if (!output) throw new Error("The AI did not return any changes.");
   const operations = output.operations.map((operation) => {
@@ -1485,8 +1566,24 @@ export async function generateExpenseSuggestion(input: {
     )
     .join("\n");
 
-  const output = (await generateStructured({
+  const expenseCacheKey = aiCacheKey("expense", {
+    tripId: input.tripId,
+    style,
+    travelers,
+    notes: input.notes,
+    currency,
+    startKey,
+    endKey,
+    itinerary,
+    existing,
+    memory,
+  });
+  const output = (await cached(
+    expenseCacheKey,
+    CACHE_TTL_MS.aiBudget,
+    () => generateStructured({
     schema: aiExpenseSuggestionModelSchema,
+    scope: "expense",
     system: [
       "You are Musafir-Go's travel budget planner.",
       "Suggest a realistic budget and itemized expenses for the trip.",
@@ -1515,7 +1612,7 @@ export async function generateExpenseSuggestion(input: {
     ]
       .filter(Boolean)
       .join("\n"),
-  })) as z.infer<typeof aiExpenseSuggestionModelSchema>;
+  }))) as z.infer<typeof aiExpenseSuggestionModelSchema>;
 
   const normalized = normalizeBudgetExpenses({
     budget: output.budget,
@@ -1712,6 +1809,23 @@ export async function scanBillImage(input: {
   mediaType: string;
   tripId: string;
 }): Promise<AiBillScanResult> {
+  const imageHash = createHash("sha256").update(input.buffer).digest("hex");
+  return cached(
+    aiCacheKey("vision", {
+      tripId: input.tripId,
+      mediaType: input.mediaType,
+      imageHash,
+    }),
+    CACHE_TTL_MS.aiBill,
+    () => scanBillImageUncached(input),
+  );
+}
+
+async function scanBillImageUncached(input: {
+  buffer: Buffer;
+  mediaType: string;
+  tripId: string;
+}): Promise<AiBillScanResult> {
   const candidates = visionCandidates();
   if (candidates.length === 0) throw new Error("AI_VISION_NOT_CONFIGURED");
 
@@ -1764,7 +1878,8 @@ export async function scanBillImage(input: {
   let sawTransient = false;
 
   for (let round = 0; round < 2 && !output; round += 1) {
-    const roundCandidates = round === 0 ? candidates : candidates.slice(0, 2);
+    const roundCandidates =
+      round === 0 ? candidates.slice(0, 3) : candidates.slice(0, 2);
     for (const candidate of roundCandidates) {
       try {
         const result = await generateText({
@@ -1780,6 +1895,15 @@ export async function scanBillImage(input: {
           messages,
         });
         if (result.output) {
+          const usage = result.usage;
+          console.info("AI usage", {
+            scope: "vision",
+            provider: candidate.provider,
+            model: candidate.modelId,
+            inputTokens: usage?.inputTokens,
+            outputTokens: usage?.outputTokens,
+            totalTokens: usage?.totalTokens,
+          });
           output = result.output;
           break;
         }
@@ -1810,6 +1934,17 @@ export async function parseBillText(input: {
   text: string;
   tripId: string;
 }): Promise<AiBillScanResult> {
+  return cached(
+    aiCacheKey("bill-text", { tripId: input.tripId, text: input.text }),
+    CACHE_TTL_MS.aiBill,
+    () => parseBillTextUncached(input),
+  );
+}
+
+async function parseBillTextUncached(input: {
+  text: string;
+  tripId: string;
+}): Promise<AiBillScanResult> {
   const trip = await prisma.trip.findUnique({
     where: { id: input.tripId },
     select: { startDate: true, localCurrency: true },
@@ -1821,6 +1956,7 @@ export async function parseBillText(input: {
 
   const output = (await generateStructured({
     schema: aiBillScanModelSchema,
+    scope: "bill-text",
     maxOutputTokens: 1200,
     system: [
       "You read text copied from a bill, receipt or expense.",
