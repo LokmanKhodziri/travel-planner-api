@@ -198,6 +198,12 @@ export const aiBudgetRequestSchema = z.object({
   budgetPeriod: z.enum(["trip", "day"]).optional(),
   travelers: z.coerce.number().int().min(1).max(50).optional(),
   style: budgetTierSchema.optional(),
+  currency: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z]{3}$/)
+    .transform((value) => value.toUpperCase())
+    .optional(),
   notes: z.string().trim().max(500).optional(),
 });
 

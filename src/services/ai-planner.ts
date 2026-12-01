@@ -1857,6 +1857,7 @@ export async function generateExpenseSuggestion(input: {
   budgetPeriod?: "trip" | "day";
   travelers?: number;
   style?: BudgetTierId;
+  currency?: string;
   notes?: string;
 }): Promise<AiBudgetPlan> {
   if (!aiConfigured()) throw new Error("AI_NOT_CONFIGURED");
@@ -1893,7 +1894,8 @@ export async function generateExpenseSuggestion(input: {
 
   const timeZone = await resolveTripTimeZone(trip);
   const memory = readTripMemory(trip.aiMemory);
-  const currency = trip.localCurrency ?? trip.budget?.currency ?? "MYR";
+  const currency =
+    input.currency ?? trip.localCurrency ?? trip.budget?.currency ?? "MYR";
   const startKey = dateOnly(trip.startDate);
   const endKey = dateOnly(trip.endDate);
   const travelers = input.travelers ?? (trip.travelers.length || 1);

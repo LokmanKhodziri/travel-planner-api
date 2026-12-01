@@ -262,6 +262,7 @@ router.post(
         budgetPeriod: body.budgetPeriod,
         travelers: body.travelers,
         style: body.style,
+        currency: body.currency,
         notes: body.notes,
       });
       res.json({ suggestion });
