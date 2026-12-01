@@ -517,6 +517,34 @@ export const travelTimesQuerySchema = z.object({
   order: z.string().trim().max(2000).optional(),
 });
 
+export const optimizeDaySchema = z.object({
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  mode: travelMode.optional(),
+  startActivityId: z.string().trim().max(200).optional(),
+  endActivityId: z.string().trim().max(200).optional(),
+});
+
+export const applyOptimizedDaySchema = z.object({
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  activities: z
+    .array(
+      z.object({
+        id: z.string().trim().min(1).max(200),
+        startTime: dateValue,
+        endTime: dateValue,
+        order: z.coerce.number().int().min(0),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
 export const exchangeRateQuerySchema = z.object({
   from: z
     .string()

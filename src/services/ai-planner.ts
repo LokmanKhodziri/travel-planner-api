@@ -7,7 +7,14 @@ import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
+import { getPrayerTimings } from "./aladhan.js";
 import { geocodeAddress } from "./geocode.js";
+import {
+  findNearbyActivities,
+  findNearbyHalal,
+  findNearbyMosques,
+  type NearbyPlace,
+} from "./places.js";
 import {
   aiBillScanModelSchema,
   aiBillScanResultSchema,
@@ -597,6 +604,98 @@ function normalizeDraft(input: {
   return aiTripDraftSchema.parse(draft);
 }
 
+async function loadPrayerContext(input: {
+  destination: string;
+  startDate?: string | null;
+  endDate?: string | null;
+}) {
+  if (!input.startDate || !input.endDate) return "";
+  try {
+    const geocoded = await geocodeAddress(input.destination);
+    const dates: string[] = [];
+    const start = new Date(`${input.startDate}T00:00:00.000Z`);
+    const end = new Date(`${input.endDate}T00:00:00.000Z`);
+    for (
+      let cursor = new Date(start);
+      cursor <= end && dates.length < 14;
+      cursor.setUTCDate(cursor.getUTCDate() + 1)
+    ) {
+      dates.push(cursor.toISOString().slice(0, 10));
+    }
+
+    const rows = await Promise.all(
+      dates.map(async (date) => {
+        try {
+          const timings = await getPrayerTimings(
+            geocoded.latitude,
+            geocoded.longitude,
+            date,
+          );
+          return { date, timings };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const valid = rows.filter(
+      (row): row is NonNullable<typeof row> => Boolean(row),
+    );
+    if (valid.length === 0) return "";
+
+    return [
+      `Prayer times (${valid[0].timings.timezone}):`,
+      ...valid.map(
+        (row) =>
+          `${row.date}: Fajr ${row.timings.timings.Fajr}, Dhuhr ${row.timings.timings.Dhuhr}, Asr ${row.timings.timings.Asr}, Maghrib ${row.timings.timings.Maghrib}, Isha ${row.timings.timings.Isha}`,
+      ),
+    ].join("\n");
+  } catch (error) {
+    console.error(
+      "Prayer context lookup failed:",
+      error instanceof Error ? error.message : error,
+    );
+    return "";
+  }
+}
+
+async function loadVerifiedPlaces(destination: string) {
+  try {
+    const geocoded = await geocodeAddress(destination);
+    const [activities, halal, mosques] = await Promise.all([
+      findNearbyActivities(geocoded.latitude, geocoded.longitude, 8_000, {
+        limit: 6,
+      }).catch(() => []),
+      findNearbyHalal(geocoded.latitude, geocoded.longitude, 8_000).catch(
+        () => [],
+      ),
+      findNearbyMosques(geocoded.latitude, geocoded.longitude, 8_000).catch(
+        () => [],
+      ),
+    ]);
+
+    const format = (place: NearbyPlace, fallback: string) =>
+      `- ${place.name} (${place.category ?? fallback}${
+        place.rating ? `, ${place.rating.toFixed(1)} stars` : ""
+      }) | ${place.address}`;
+
+    return [
+      ...new Set([
+        ...activities.slice(0, 6).map((place) => format(place, "Activity")),
+        ...halal.slice(0, 4).map((place) => format(place, "Halal food")),
+        ...mosques.slice(0, 3).map((place) => format(place, "Mosque or surau")),
+      ]),
+    ]
+      .slice(0, 14)
+      .join("\n");
+  } catch (error) {
+    console.error(
+      "Verified place lookup failed:",
+      error instanceof Error ? error.message : error,
+    );
+    return "";
+  }
+}
+
 async function generateBudgetEstimate(input: {
   title: string;
   description: string;
@@ -836,6 +935,7 @@ export async function generateTripClarification(input: {
 export async function generateTripDraft(input: {
   prompt: string;
   context?: string;
+  destination?: string;
   answers?: { id: string; answer: string }[];
   startDate?: string | null;
   endDate?: string | null;
@@ -847,6 +947,17 @@ export async function generateTripDraft(input: {
   }
 
   const today = new Date().toISOString().slice(0, 10);
+  const verifiedPlaces = input.destination
+    ? await loadVerifiedPlaces(input.destination)
+    : "";
+  const prayerContext = input.destination
+    ? await loadPrayerContext({
+        destination: input.destination,
+        startDate: input.startDate,
+        endDate: input.endDate,
+      })
+    : "";
+
   const dateInstruction =
     input.startDate && input.endDate
       ? `Use exactly ${input.startDate} to ${input.endDate} for the itinerary.`
@@ -868,6 +979,8 @@ export async function generateTripDraft(input: {
       "Include halal food for meals and name halal restaurants or halal areas when known.",
       "If a plan is pasted from another AI, keep its structure and fill the gaps instead of starting over.",
       "Do not invent precise coordinates. Use real venue or district names and addresses when known.",
+      "When a list of verified places is provided, prefer those real places and use their exact names and addresses instead of inventing venues.",
+      "When exact prayer times are provided, place prayer breaks at those times and do not schedule activities across them.",
       "Return short prayerNotes and halalNotes explaining how the plan handles prayers and halal food.",
       "Keep descriptions concise and practical. Return only the structured itinerary requested.",
     ].join(" "),
@@ -878,6 +991,13 @@ export async function generateTripDraft(input: {
       input.travelers ? `Travelers: ${input.travelers}.` : "Assume 2 travelers.",
       input.interests?.length
         ? `Interests: ${input.interests.join(", ")}.`
+        : "",
+      input.destination ? `Destination from the brief: ${input.destination}.` : "",
+      verifiedPlaces
+        ? `Verified places near the destination (prefer these real places when they fit; use their exact names and addresses):\n${verifiedPlaces}`
+        : "",
+      prayerContext
+        ? `${prayerContext}\nUse these exact prayer times and do not schedule activities across them.`
         : "",
       input.context ? `Existing plan or context from another AI:\n${input.context}` : "",
       input.answers?.length
