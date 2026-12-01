@@ -8,6 +8,11 @@ import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
+import {
+  centroid,
+  pickModeTimeZone,
+  validTimeZone,
+} from "../lib/trip-timezone.js";
 import { CACHE_TTL_MS, cached } from "../lib/ttl-cache.js";
 import { getPrayerTimings } from "./aladhan.js";
 import { geocodeAddress } from "./geocode.js";
@@ -458,10 +463,11 @@ async function resolveTripTimeZone(trip: {
 }) {
   if (trip.timeZone) return trip.timeZone;
 
-  const firstLocation = trip.locations?.[0];
-  let zone = firstLocation
-    ? timeZoneForCoords(firstLocation.latitude, firstLocation.longitude)
-    : null;
+  const locatedZones = (trip.locations ?? [])
+    .map((location) => timeZoneForCoords(location.latitude, location.longitude))
+    .filter((zone): zone is string => Boolean(zone));
+  const mode = pickModeTimeZone(locatedZones);
+  let zone = mode && mode.count >= 2 ? mode.zone : null;
   if (!zone && trip.destinationLat != null && trip.destinationLng != null) {
     zone = timeZoneForCoords(trip.destinationLat, trip.destinationLng);
   }
@@ -475,9 +481,21 @@ async function resolveTripTimeZone(trip: {
   }
 
   const resolved = zone ?? "UTC";
+  const inliers = (trip.locations ?? []).filter((location) => {
+    return timeZoneForCoords(location.latitude, location.longitude) === resolved;
+  });
+  const destinationPoint = centroid(inliers.length > 0 ? inliers : trip.locations ?? []);
   await prisma.trip.update({
     where: { id: trip.id },
-    data: { timeZone: resolved },
+    data: {
+      timeZone: resolved,
+      ...(destinationPoint
+        ? {
+            destinationLat: destinationPoint.latitude,
+            destinationLng: destinationPoint.longitude,
+          }
+        : {}),
+    },
   });
   return resolved;
 }
@@ -1500,18 +1518,24 @@ export async function createTripFromDraft(
     )
   ).filter((place): place is NonNullable<typeof place> => Boolean(place));
 
-  const firstLocation = locations[0];
-  let timeZone = firstLocation
-    ? timeZoneForCoords(firstLocation.latitude, firstLocation.longitude)
-    : null;
-  if (!timeZone && normalized.timeZone) {
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: normalized.timeZone }).format();
-      timeZone = normalized.timeZone;
-    } catch {
-      timeZone = null;
-    }
-  }
+  // A single badly geocoded stop must not decide the whole trip's clock.
+  // Most stops agreeing on a zone is a much stronger signal than the first
+  // address in the itinerary.
+  const locatedZones = locations
+    .map((location) => ({
+      location,
+      zone: timeZoneForCoords(location.latitude, location.longitude),
+    }))
+    .filter(
+      (item): item is { location: (typeof locations)[number]; zone: string } =>
+        Boolean(item.zone),
+    );
+
+  const mode = pickModeTimeZone(locatedZones.map((item) => item.zone));
+  const preferredZone = validTimeZone(normalized.timeZone);
+  let timeZone =
+    mode && mode.count >= 2 ? mode.zone : (preferredZone ?? mode?.zone ?? null);
+
   if (!timeZone && normalized.destinationCity) {
     try {
       const geocoded = await geocodeAddress(normalized.destinationCity);
@@ -1521,6 +1545,13 @@ export async function createTripFromDraft(
     }
   }
   const resolvedTimeZone = timeZone ?? "UTC";
+
+  // Keep the destination near the stops that agree with the trip zone so
+  // prayer times and nearby search do not follow an outlier geocode.
+  const inliers = locatedZones
+    .filter((item) => item.zone === resolvedTimeZone)
+    .map((item) => item.location);
+  const destinationPoint = centroid(inliers.length > 0 ? inliers : locations);
 
   const activities = normalized.days.flatMap((day) =>
     day.activities.map((activity) => ({
@@ -1542,6 +1573,8 @@ export async function createTripFromDraft(
       startDate,
       endDate,
       destinationCity: normalized.destinationCity ?? null,
+      destinationLat: destinationPoint?.latitude ?? null,
+      destinationLng: destinationPoint?.longitude ?? null,
       localCurrency: normalized.currency,
       timeZone: resolvedTimeZone,
       aiMemory: seedPrompt

@@ -1,5 +1,6 @@
 import { prisma } from "./prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
+import { medianPoint } from "./trip-timezone.js";
 import { READ_ROLES, tripMemberFilter } from "./trip-access.js";
 
 export interface TripCoordinates {
@@ -34,14 +35,14 @@ export function resolveTripCoordinates(trip: {
 
   if (trip.locations.length === 0) return null;
 
-  const latitude =
-    trip.locations.reduce((sum, loc) => sum + loc.latitude, 0) /
-    trip.locations.length;
-  const longitude =
-    trip.locations.reduce((sum, loc) => sum + loc.longitude, 0) /
-    trip.locations.length;
+  const middle = medianPoint(trip.locations);
+  if (!middle) return null;
 
-  return { latitude, longitude, city: trip.destinationCity };
+  return {
+    latitude: middle.latitude,
+    longitude: middle.longitude,
+    city: trip.destinationCity,
+  };
 }
 
 export function distanceMeters(
