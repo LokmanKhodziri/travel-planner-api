@@ -141,7 +141,7 @@ Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The API
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/auth/me` | Current user profile + trip stats |
-| `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, expenses, suggestions and trust votes |
+| `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, follows, comments, notifications, safety records and trust votes |
 | `PATCH` | `/api/auth/me` | Update `name`, `username`, `homeCity`, `timezone`, `image` |
 | `POST` | `/api/auth/me/password` | Change password (verifies current password; revokes other devices) |
 | `DELETE` | `/api/auth/me` | Permanently delete the account; password + `confirm: "DELETE"` required for password accounts |
