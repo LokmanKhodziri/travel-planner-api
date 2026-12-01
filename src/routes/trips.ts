@@ -5,9 +5,21 @@ import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
 import { ensureTripLocation, syncTripLocationsFromActivities } from "../lib/trip-utils.js";
+import {
+  createTripCopy,
+  duplicateTripInclude,
+} from "../lib/duplicate-trip.js";
+import {
+  commentSelect,
+  notifyCommentRecipient,
+  notifyTripOwner,
+  serializeComment,
+} from "../lib/trip-comments.js";
+import { recordTripEvent } from "../lib/trip-events.js";
 import { buildTripCalendar } from "../lib/ics.js";
 import { deleteStoredObjects } from "../services/object-storage.js";
 import {
+  commentLimit,
   demoTripLimit,
   duplicateTripLimit,
 } from "../middleware/rate-limit.js";
@@ -19,6 +31,7 @@ import {
 } from "../lib/trip-access.js";
 import {
   addLocationSchema,
+  createTripCommentSchema,
   createTripSchema,
   duplicateTripSchema,
   parseBody,
@@ -303,12 +316,7 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
           ? {}
           : tripMemberFilter(req.user!.id, [...READ_ROLES])),
       },
-      include: {
-        locations: { orderBy: { order: "asc" } },
-        activities: { orderBy: { startTime: "asc" } },
-        budget: true,
-        dateOptions: { orderBy: { startDate: "asc" } },
-      },
+      include: duplicateTripInclude,
     });
     if (!source) {
       res.status(404).json({ error: "Trip not found" });
@@ -322,76 +330,12 @@ router.post("/:id/duplicate", duplicateTripLimit, async (req: AuthRequest, res) 
       return;
     }
 
-    const title = (body.title ?? `Copy of ${source.title}`).slice(0, 200);
-
-    const duplicate = await prisma.trip.create({
-      data: {
-        title,
-        description: source.description,
-        imageUrl: source.imageUrl,
-        imageCredit: source.imageCredit,
-        imageCreditUrl: source.imageCreditUrl,
-        localCurrency: source.localCurrency,
-        isDraft: source.isDraft,
-        startDate,
-        endDate,
-        destinationCity: source.destinationCity,
-        destinationLat: source.destinationLat,
-        destinationLng: source.destinationLng,
-        travelers: source.travelers,
-        userId: req.user!.id,
-        members: { create: { userId: req.user!.id, role: "OWNER" } },
-        locations: {
-          create: source.locations.map((location) => ({
-            locationTitle: location.locationTitle,
-            latitude: location.latitude,
-            longitude: location.longitude,
-            order: location.order,
-          })),
-        },
-        activities: {
-          create: source.activities.map((activity) => ({
-            title: activity.title,
-            description: activity.description,
-            address: activity.address,
-            latitude: activity.latitude,
-            longitude: activity.longitude,
-            startTime: activity.startTime,
-            endTime: activity.endTime,
-            order: activity.order,
-          })),
-        },
-        dateOptions: {
-          create: source.dateOptions.map((option) => ({
-            label: option.label,
-            startDate: option.startDate,
-            endDate: option.endDate,
-            targetFare: option.targetFare,
-            currency: option.currency,
-            airline: option.airline,
-            note: option.note,
-          })),
-        },
-        budget: source.budget
-          ? {
-              create: {
-                currency: source.budget.currency,
-                totalAmount: source.budget.totalAmount,
-                categoryBudgets:
-                  source.budget.categoryBudgets ?? Prisma.JsonNull,
-              },
-            }
-          : undefined,
-      },
-      include: {
-        _count: {
-          select: { locations: true, activities: true, expenses: true },
-        },
-      },
+    const duplicate = await createTripCopy(source, req.user!.id, {
+      title: body.title,
+      startDate,
+      endDate,
     });
-
-    const { _count, ...rest } = duplicate;
-    res.status(201).json({ ...rest, role: "OWNER", counts: _count });
+    res.status(201).json(duplicate);
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to duplicate the trip" });
@@ -826,6 +770,219 @@ router.post("/:id/set-dates", async (req: AuthRequest, res) => {
   }
 });
 
+// GET /api/trips/:id/comments – comments for trip members and the owner.
+router.get("/:id/comments", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comments = await prisma.tripComment.findMany({
+      where: { tripId: trip.id },
+      orderBy: { createdAt: "asc" },
+      take: 100,
+      select: commentSelect,
+    });
+    res.setHeader("Cache-Control", "no-store");
+    res.json(
+      comments.map((comment) =>
+        serializeComment(comment, {
+          viewerId: req.user!.id,
+          ownerId: trip.userId,
+          isAdmin: req.user!.role === "ADMIN",
+        }),
+      ),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load comments" });
+  }
+});
+
+// POST /api/trips/:id/comments – comment as a trip member.
+router.post("/:id/comments", commentLimit, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(createTripCommentSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    let parentId: string | null = null;
+    let parentUserId: string | null = null;
+    if (body.parentId) {
+      const parent = await prisma.tripComment.findFirst({
+        where: { id: body.parentId, tripId: trip.id },
+        select: { id: true, userId: true, parentId: true },
+      });
+      if (!parent) {
+        res.status(400).json({ error: "Parent comment not found" });
+        return;
+      }
+      parentId = parent.parentId ?? parent.id;
+      parentUserId = parent.userId;
+    }
+
+    const comment = await prisma.tripComment.create({
+      data: {
+        tripId: trip.id,
+        userId: req.user!.id,
+        body: body.body,
+        parentId,
+      },
+      select: commentSelect,
+    });
+
+    void notifyTripOwner({
+      tripId: trip.id,
+      ownerId: trip.userId,
+      actorId: req.user!.id,
+    }).catch((notificationError) => {
+      console.error("Failed to notify trip owner:", notificationError);
+    });
+
+    if (parentUserId && parentUserId !== trip.userId) {
+      void notifyCommentRecipient({
+        userId: parentUserId,
+        tripId: trip.id,
+        actorId: req.user!.id,
+      }).catch((notificationError) => {
+        console.error("Failed to notify parent author:", notificationError);
+      });
+    }
+
+    res.status(201).json(
+      serializeComment(comment, {
+        viewerId: req.user!.id,
+        ownerId: trip.userId,
+        isAdmin: req.user!.role === "ADMIN",
+      }),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to post comment" });
+  }
+});
+
+// PATCH /api/trips/:id/comments/:commentId – edit an own comment.
+router.patch("/:id/comments/:commentId", commentLimit, async (req: AuthRequest, res) => {
+  try {
+    const body = parseBody(createTripCommentSchema, req, res);
+    if (!body) return;
+
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comment = await prisma.tripComment.findFirst({
+      where: {
+        id: req.params.commentId as string,
+        tripId: trip.id,
+      },
+      select: { id: true, userId: true },
+    });
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+    if (comment.userId !== req.user!.id) {
+      res.status(403).json({ error: "You can only edit your own comment" });
+      return;
+    }
+
+    const updated = await prisma.tripComment.update({
+      where: { id: comment.id },
+      data: { body: body.body },
+      select: commentSelect,
+    });
+    res.json(
+      serializeComment(updated, {
+        viewerId: req.user!.id,
+        ownerId: trip.userId,
+        isAdmin: req.user!.role === "ADMIN",
+      }),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to update comment" });
+  }
+});
+
+// DELETE /api/trips/:id/comments/:commentId – author, owner or admin.
+router.delete("/:id/comments/:commentId", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true, userId: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const comment = await prisma.tripComment.findFirst({
+      where: {
+        id: req.params.commentId as string,
+        tripId: trip.id,
+      },
+      select: { id: true, userId: true },
+    });
+    if (!comment) {
+      res.status(404).json({ error: "Comment not found" });
+      return;
+    }
+
+    const isAuthor = comment.userId === req.user!.id;
+    const isOwner = trip.userId === req.user!.id;
+    if (!isAuthor && !isOwner && req.user!.role !== "ADMIN") {
+      res.status(403).json({ error: "You cannot delete this comment" });
+      return;
+    }
+
+    await prisma.tripComment.delete({ where: { id: comment.id } });
+    res.json({ success: true });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to delete comment" });
+  }
+});
+
 // PATCH /api/trips/:id/visibility – owner shares the plan with followers
 router.patch("/:id/visibility", async (req: AuthRequest, res) => {
   try {
@@ -839,7 +996,7 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
           ? {}
           : tripMemberFilter(req.user!.id, [...MANAGE_ROLES])),
       },
-      select: { id: true, userId: true },
+      select: { id: true, userId: true, visibility: true },
     });
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
@@ -852,16 +1009,35 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
       select: { id: true, visibility: true },
     });
 
+    if (trip.visibility !== updated.visibility) {
+      void recordTripEvent({
+        tripId: trip.id,
+        actorId: req.user!.id,
+        type:
+          updated.visibility === "FOLLOWERS"
+            ? "SHARED_FOLLOWERS"
+            : "SHARING_STOPPED",
+        metadata: { visibility: updated.visibility },
+      });
+    }
+
     try {
       if (body.visibility === "FOLLOWERS") {
         const followers = await prisma.follow.findMany({
           where: { followingId: trip.userId },
-          select: { followerId: true },
+          select: {
+            follower: {
+              select: { id: true, notifyTripShares: true },
+            },
+          },
         });
-        if (followers.length > 0) {
+        const recipients = followers
+          .filter((row) => row.follower.notifyTripShares)
+          .map((row) => row.follower.id);
+        if (recipients.length > 0) {
           await prisma.notification.createMany({
-            data: followers.map((follower) => ({
-              userId: follower.followerId,
+            data: recipients.map((userId) => ({
+              userId,
               actorId: trip.userId,
               type: "TRIP_SHARED",
               tripId: trip.id,
@@ -886,6 +1062,59 @@ router.patch("/:id/visibility", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update trip visibility" });
+  }
+});
+
+// GET /api/trips/:id/activity – recent membership and sharing activity.
+router.get("/:id/activity", async (req: AuthRequest, res) => {
+  try {
+    const trip = await prisma.trip.findFirst({
+      where: {
+        id: req.params.id as string,
+        ...(req.user!.role === "ADMIN"
+          ? {}
+          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+      },
+      select: { id: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+
+    const events = await prisma.tripEvent.findMany({
+      where: { tripId: trip.id },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+      select: {
+        id: true,
+        type: true,
+        metadata: true,
+        createdAt: true,
+        actor: {
+          select: { id: true, username: true, name: true, image: true },
+        },
+      },
+    });
+
+    res.setHeader("Cache-Control", "no-store");
+    res.json(
+      events.map((event) => ({
+        id: event.id,
+        type: event.type,
+        metadata: event.metadata,
+        createAt: event.createdAt.toISOString(),
+        actor: {
+          id: event.actor.id,
+          username: event.actor.username ?? "",
+          name: event.actor.name,
+          image: event.actor.image,
+        },
+      })),
+    );
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: "Failed to load trip activity" });
   }
 });
 

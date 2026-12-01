@@ -150,6 +150,10 @@ export const updateProfileSchema = z
         .nullable(),
     ),
     autoConvertCurrency: z.boolean().optional(),
+    notifyFollows: z.boolean().optional(),
+    notifyTripShares: z.boolean().optional(),
+    notifyTripInvites: z.boolean().optional(),
+    notifyTripComments: z.boolean().optional(),
     discoverable: z.boolean().optional(),
     prayerMethod: z.coerce.number().int().min(0).max(23).optional(),
     asrSchool: z.coerce.number().int().min(0).max(1).optional(),
@@ -599,6 +603,14 @@ export const feedbackSchema = z.object({
     .min(10, "Tell us a little more (at least 10 characters)")
     .max(4000, "Feedback is too long"),
   page: z.string().trim().max(500).optional(),
+});
+
+export const createTripCommentSchema = z.object({
+  body: requiredText(1000, "Comment"),
+  parentId: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.string().trim().min(1).max(100).optional().nullable(),
+  ),
 });
 
 export const markNotificationsReadSchema = z.object({

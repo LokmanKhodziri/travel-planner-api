@@ -202,6 +202,14 @@ export const blockLimit = rateLimit({
   max: BLOCK_MAX_PER_MINUTE,
 });
 
+/** Comments are conversational but should still be bounded. */
+export const COMMENT_MAX_PER_MINUTE = 30;
+export const commentLimit = rateLimit({
+  name: "comment",
+  windowMs: 60_000,
+  max: COMMENT_MAX_PER_MINUTE,
+});
+
 /** Reports are deliberate; one user cannot flood the moderation inbox. */
 export const REPORT_MAX_PER_10_MINUTES = 5;
 export const reportLimit = rateLimit({

@@ -32,6 +32,10 @@ const userSelect = {
   timezone: true,
   preferredCurrency: true,
   autoConvertCurrency: true,
+  notifyFollows: true,
+  notifyTripShares: true,
+  notifyTripInvites: true,
+  notifyTripComments: true,
   prayerMethod: true,
   asrSchool: true,
   highLatitudeRule: true,
@@ -62,6 +66,10 @@ function serializeUser(
     timezone: string | null;
     preferredCurrency: string | null;
     autoConvertCurrency: boolean;
+    notifyFollows: boolean;
+    notifyTripShares: boolean;
+    notifyTripInvites: boolean;
+    notifyTripComments: boolean;
     prayerMethod: number;
     asrSchool: number;
     highLatitudeRule: number | null;
@@ -82,6 +90,10 @@ function serializeUser(
     timezone: user.timezone,
     preferredCurrency: user.preferredCurrency,
     autoConvertCurrency: user.autoConvertCurrency,
+    notifyFollows: user.notifyFollows,
+    notifyTripShares: user.notifyTripShares,
+    notifyTripInvites: user.notifyTripInvites,
+    notifyTripComments: user.notifyTripComments,
     prayerMethod: user.prayerMethod,
     asrSchool: user.asrSchool,
     highLatitudeRule: user.highLatitudeRule,
@@ -151,7 +163,17 @@ router.get("/", requireAuth, async (req: AuthRequest, res) => {
 // GET /api/auth/me/export – machine-readable copy of the account and trips.
 router.get("/export", requireAuth, async (req: AuthRequest, res) => {
   try {
-    const [account, trips, placeVerifications] = await Promise.all([
+    const [
+      account,
+      trips,
+      placeVerifications,
+      followers,
+      following,
+      commentsAuthored,
+      blocksMade,
+      reportsMade,
+      notifications,
+    ] = await Promise.all([
       prisma.user.findUnique({
         where: { id: req.user!.id },
         select: {
@@ -165,6 +187,10 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
           timezone: true,
           preferredCurrency: true,
           autoConvertCurrency: true,
+          notifyFollows: true,
+          notifyTripShares: true,
+          notifyTripInvites: true,
+          notifyTripComments: true,
           prayerMethod: true,
           asrSchool: true,
           highLatitudeRule: true,
@@ -188,6 +214,77 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
         where: { userId: req.user!.id },
         orderBy: { createdAt: "asc" },
       }),
+      prisma.follow.findMany({
+        where: { followingId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          createdAt: true,
+          follower: {
+            select: { id: true, username: true, name: true, image: true },
+          },
+        },
+      }),
+      prisma.follow.findMany({
+        where: { followerId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          createdAt: true,
+          following: {
+            select: { id: true, username: true, name: true, image: true },
+          },
+        },
+      }),
+      prisma.tripComment.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          body: true,
+          parentId: true,
+          createdAt: true,
+          updatedAt: true,
+          trip: { select: { id: true, title: true } },
+        },
+      }),
+      prisma.block.findMany({
+        where: { blockerId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          createdAt: true,
+          blocked: {
+            select: { id: true, username: true, name: true },
+          },
+        },
+      }),
+      prisma.userReport.findMany({
+        where: { reporterId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          reason: true,
+          details: true,
+          status: true,
+          createdAt: true,
+          resolvedAt: true,
+          reported: {
+            select: { id: true, username: true, name: true },
+          },
+        },
+      }),
+      prisma.notification.findMany({
+        where: { userId: req.user!.id },
+        orderBy: { createdAt: "asc" },
+        select: {
+          id: true,
+          type: true,
+          readAt: true,
+          createdAt: true,
+          actor: {
+            select: { id: true, username: true, name: true },
+          },
+          trip: { select: { id: true, title: true } },
+        },
+      }),
     ]);
 
     if (!account) {
@@ -197,7 +294,7 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
 
     const payload = {
       app: "Musafir-Go",
-      exportVersion: 1,
+      exportVersion: 2,
       exportedAt: new Date().toISOString(),
       account,
       trips: trips.map((trip) => ({
@@ -206,6 +303,12 @@ router.get("/export", requireAuth, async (req: AuthRequest, res) => {
         budget: serializeBudget(trip.budget),
       })),
       placeVerifications,
+      followers,
+      following,
+      commentsAuthored,
+      blocksMade,
+      reportsMade,
+      notifications,
     };
 
     const filename = `musafir-go-export-${new Date()
@@ -233,6 +336,10 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
       timezone?: string | null;
       preferredCurrency?: string | null;
       autoConvertCurrency?: boolean;
+      notifyFollows?: boolean;
+      notifyTripShares?: boolean;
+      notifyTripInvites?: boolean;
+      notifyTripComments?: boolean;
       discoverable?: boolean;
       prayerMethod?: number;
       asrSchool?: number;
@@ -273,6 +380,22 @@ router.patch("/", requireAuth, async (req: AuthRequest, res) => {
 
     if (body.autoConvertCurrency !== undefined) {
       data.autoConvertCurrency = body.autoConvertCurrency;
+    }
+
+    if (body.notifyFollows !== undefined) {
+      data.notifyFollows = body.notifyFollows;
+    }
+
+    if (body.notifyTripShares !== undefined) {
+      data.notifyTripShares = body.notifyTripShares;
+    }
+
+    if (body.notifyTripInvites !== undefined) {
+      data.notifyTripInvites = body.notifyTripInvites;
+    }
+
+    if (body.notifyTripComments !== undefined) {
+      data.notifyTripComments = body.notifyTripComments;
     }
 
     if (body.discoverable !== undefined) {

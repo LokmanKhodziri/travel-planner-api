@@ -7,6 +7,7 @@ import {
 } from "../lib/username.js";
 import {
   addTripMemberSchema,
+  createTripCommentSchema,
   markNotificationsReadSchema,
   reportUserSchema,
   updateProfileSchema,
@@ -47,6 +48,48 @@ test("profile update rejects invalid and reserved usernames", () => {
   assert.equal(
     updateProfileSchema.safeParse({ username: "ab" }).success,
     false,
+  );
+});
+
+test("profile notification preferences accept booleans", () => {
+  const parsed = updateProfileSchema.parse({
+    notifyFollows: false,
+    notifyTripShares: false,
+    notifyTripInvites: true,
+  });
+  assert.equal(parsed.notifyFollows, false);
+  assert.equal(parsed.notifyTripShares, false);
+  assert.equal(parsed.notifyTripInvites, true);
+  assert.equal(
+    updateProfileSchema.safeParse({ notifyFollows: "no" }).success,
+    false,
+  );
+  assert.equal(
+    updateProfileSchema.parse({ notifyTripComments: false }).notifyTripComments,
+    false,
+  );
+});
+
+test("trip comments require a short non-empty body", () => {
+  assert.deepEqual(createTripCommentSchema.parse({ body: "  Looks great  " }), {
+    body: "Looks great",
+  });
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "   " }).success,
+    false,
+  );
+  assert.equal(
+    createTripCommentSchema.safeParse({ body: "x".repeat(1001) }).success,
+    false,
+  );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "comment_1" })
+      .parentId,
+    "comment_1",
+  );
+  assert.equal(
+    createTripCommentSchema.parse({ body: "Reply", parentId: "" }).parentId,
+    null,
   );
 });
 

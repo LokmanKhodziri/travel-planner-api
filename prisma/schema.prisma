@@ -26,6 +26,18 @@ enum TripVisibility {
   FOLLOWERS
 }
 
+enum TripEventType {
+  MEMBER_ADDED
+  MEMBER_REMOVED
+  ROLE_CHANGED
+  SHARED_FOLLOWERS
+  SHARING_STOPPED
+  EXPENSE_ADDED
+  EXPENSE_DELETED
+  ACTIVITY_ADDED
+  ACTIVITY_DELETED
+}
+
 enum ExpenseCategory {
   TRANSPORT
   ACCOMMODATION
@@ -64,6 +76,10 @@ enum JobStatus {
 enum NotificationType {
   FOLLOW
   TRIP_SHARED
+  TRIP_ADDED
+  TRIP_COMMENT
+  TRIP_ROLE_CHANGED
+  TRIP_REMOVED
 }
 
 enum ReportReason {
@@ -107,6 +123,38 @@ model UserReport {
   @@index([reportedId])
 }
 
+model TripEvent {
+  id        String        @id @default(cuid())
+  trip      Trip          @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId    String
+  actor     User          @relation(fields: [actorId], references: [id], onDelete: Cascade)
+  actorId   String
+  type      TripEventType
+  metadata  Json?
+  createdAt DateTime      @default(now())
+
+  @@index([tripId, createdAt])
+  @@index([actorId])
+}
+
+model TripComment {
+  id        String   @id @default(cuid())
+  trip      Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  tripId    String
+  author    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    String
+  body      String
+  parent    TripComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId  String?
+  replies   TripComment[] @relation("CommentReplies")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tripId, createdAt])
+  @@index([userId])
+  @@index([parentId])
+}
+
 model Notification {
   id        String           @id @default(cuid())
   type      NotificationType @default(FOLLOW)
@@ -120,9 +168,7 @@ model Notification {
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
-  // Kept for existing follow-notification upserts.
-  @@unique([userId, actorId, type])
-  // One notification per follower per shared trip.
+  // One notification per recipient, actor, type and trip.
   @@unique([userId, actorId, type, tripId])
   @@index([userId, readAt, createdAt])
   @@index([actorId])
@@ -144,6 +190,10 @@ model User {
   timezone                String?
   preferredCurrency       String?
   autoConvertCurrency     Boolean                  @default(false)
+  notifyFollows           Boolean                  @default(true)
+  notifyTripShares        Boolean                  @default(true)
+  notifyTripInvites       Boolean                  @default(true)
+  notifyTripComments      Boolean                  @default(true)
   prayerMethod            Int                      @default(2)
   asrSchool               Int                      @default(0)
   highLatitudeRule        Int?
@@ -153,6 +203,8 @@ model User {
   tripMemberships         TripMember[]
   followers               Follow[]                 @relation("FollowTarget")
   following               Follow[]                 @relation("FollowSource")
+  tripComments            TripComment[]
+  tripEvents              TripEvent[]
   notifications           Notification[]           @relation("NotificationRecipient")
   notificationActions     Notification[]           @relation("NotificationActor")
   blocksMade              Block[]                  @relation("Blocking")
@@ -290,6 +342,8 @@ model Trip {
   members     TripMember[]
   notifications Notification[]
   dateOptions TripDateOption[]
+  comments    TripComment[]
+  events      TripEvent[]
 
   createAt DateTime  @default(now())
   updateAt DateTime? @updatedAt

@@ -141,7 +141,7 @@ Auth cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` in production. The API
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/api/auth/me` | Current user profile + trip stats |
-| `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, expenses, suggestions and trust votes |
+| `GET` | `/api/auth/me/export` | Download a JSON copy of the account, trips, follows, comments, notifications, safety records and trust votes |
 | `PATCH` | `/api/auth/me` | Update `name`, `username`, `homeCity`, `timezone`, `image` |
 | `POST` | `/api/auth/me/password` | Change password (verifies current password; revokes other devices) |
 | `DELETE` | `/api/auth/me` | Permanently delete the account; password + `confirm: "DELETE"` required for password accounts |
@@ -159,12 +159,19 @@ accept an optional access token so they can include the viewer's follow state.
 | `GET` | `/api/users/:username/following` | Public following list with viewer follow state |
 | `POST` | `/api/users/:username/follow` | Follow a traveler (one-way; mutual follows are friends) |
 | `DELETE` | `/api/users/:username/follow` | Unfollow a traveler |
+| `DELETE` | `/api/users/followers/:username` | Remove someone from your followers without blocking them |
+| `GET` | `/api/users/suggestions` | Friends-of-friends the viewer may know, with mutual counts |
 | `GET` | `/api/users/blocks` | Accounts the viewer has blocked |
 | `POST` | `/api/users/:username/block` | Block a traveler and remove follows/notifications in both directions |
 | `DELETE` | `/api/users/:username/block` | Unblock a traveler |
 | `POST` | `/api/users/:username/report` | Privately report a traveler (`reason`, optional `details`) |
 | `GET` | `/api/users/:username/trips` | Plans the owner shared with followers; requires a follow (self always allowed) |
 | `GET` | `/api/users/:username/trips/:tripId` | Read-only follower itinerary; excludes expenses, budgets and suggestions |
+| `POST` | `/api/users/:username/trips/:tripId/copy` | Copy a follower-shared plan into the viewer's account as a private trip |
+| `GET` | `/api/users/:username/trips/:tripId/comments` | Follower-visible comments on a shared plan |
+| `POST` | `/api/users/:username/trips/:tripId/comments` | Comment as a follower and alert the owner; optional `parentId` for a one-level reply |
+| `PATCH` | `/api/users/:username/trips/:tripId/comments/:commentId` | Edit your own comment |
+| `DELETE` | `/api/users/:username/trips/:tripId/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 
 Existing accounts receive a generated username the next time they load their profile or
 sign in. Users can claim or change their handle from `PATCH /api/auth/me`. Profiles can
@@ -180,15 +187,20 @@ opt out of search with `discoverable: false`; direct profile links still work.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/api/notifications` | Latest 50 follow and shared-plan notifications plus the unread count |
+| `GET` | `/api/notifications` | Latest 50 follow, trip-invite and shared-plan notifications plus the unread count |
 | `GET` | `/api/notifications/unread-count` | Lightweight unread count for the navbar badge |
 | `POST` | `/api/notifications/read` | Mark all notifications, or a list of `ids`, as read |
 
 Following creates one notification per follower (re-following an account does not
 duplicate it). Sharing a trip with followers notifies existing followers once per
-trip, and turning sharing off removes those notifications. Unfollowing removes the
-matching follow and shared-plan notifications. Notifications cascade when either
-account or the trip is deleted.
+trip, and turning sharing off removes those notifications. Adding a trip member
+creates one trip-invite notification; role changes and owner removals notify the
+affected member, and leaving the trip deletes the invite notification.
+Unfollowing removes the matching follow and shared-plan notifications.
+Notifications cascade when either account or the trip is deleted. Users can mute
+new follower, shared-plan, trip-invite or trip-comment alerts from their profile;
+existing notifications are unchanged. Replies notify the parent author and the trip
+owner.
 
 ## Health and observability
 
@@ -225,6 +237,11 @@ Every response includes `X-Request-Id`. Requests with status >= 400 or duration 
 | `PUT` | `/api/trips/:id/travelers` | Set the traveler names used for expense splitting |
 | `POST` | `/api/trips/:id/share` | Enable sharing and return the token |
 | `DELETE` | `/api/trips/:id/share` | Revoke the share link |
+| `GET` | `/api/trips/:id/activity` | Recent membership, role, sharing, expense and activity changes |
+| `GET` | `/api/trips/:id/comments` | Comments visible to trip members |
+| `POST` | `/api/trips/:id/comments` | Comment as a trip member and alert the owner; optional `parentId` for a one-level reply |
+| `PATCH` | `/api/trips/:id/comments/:commentId` | Edit your own comment |
+| `DELETE` | `/api/trips/:id/comments/:commentId` | Delete your comment, or moderate as the owner/admin |
 | `PATCH` | `/api/trips/:id/visibility` | Owner shares the plan with followers (`PRIVATE` or `FOLLOWERS`) |
 | `GET` | `/api/trips/:id/suggestions` | Owner/admin suggestion inbox |
 | `PATCH` | `/api/trips/:id/suggestions/:suggestionId` | Resolve or reopen a suggestion |
