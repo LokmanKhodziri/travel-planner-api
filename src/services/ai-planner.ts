@@ -9,6 +9,10 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
 import {
+  applyPrayerGuardrails,
+  type PrayerRow,
+} from "../lib/ai-prayer.js";
+import {
   centroid,
   pickModeTimeZone,
   validTimeZone,
@@ -684,8 +688,8 @@ async function loadPrayerContext(input: {
   destination: string;
   startDate?: string | null;
   endDate?: string | null;
-}) {
-  if (!input.startDate || !input.endDate) return "";
+}): Promise<{ text: string; rows: PrayerRow[] }> {
+  if (!input.startDate || !input.endDate) return { text: "", rows: [] };
   try {
     const geocoded = await geocodeAddress(input.destination);
     const dates: string[] = [];
@@ -716,21 +720,33 @@ async function loadPrayerContext(input: {
     const valid = rows.filter(
       (row): row is NonNullable<typeof row> => Boolean(row),
     );
-    if (valid.length === 0) return "";
+    if (valid.length === 0) return { text: "", rows: [] };
 
-    return [
-      `Prayer times (${valid[0].timings.timezone}):`,
-      ...valid.map(
-        (row) =>
-          `${row.date}: Fajr ${row.timings.timings.Fajr}, Dhuhr ${row.timings.timings.Dhuhr}, Asr ${row.timings.timings.Asr}, Maghrib ${row.timings.timings.Maghrib}, Isha ${row.timings.timings.Isha}`,
-      ),
-    ].join("\n");
+    return {
+      text: [
+        `Prayer times (${valid[0].timings.timezone}):`,
+        ...valid.map(
+          (row) =>
+            `${row.date}: Fajr ${row.timings.timings.Fajr}, Dhuhr ${row.timings.timings.Dhuhr}, Asr ${row.timings.timings.Asr}, Maghrib ${row.timings.timings.Maghrib}, Isha ${row.timings.timings.Isha}`,
+        ),
+      ].join("\n"),
+      rows: valid.map((row) => ({
+        date: row.date,
+        timings: {
+          Fajr: row.timings.timings.Fajr,
+          Dhuhr: row.timings.timings.Dhuhr,
+          Asr: row.timings.timings.Asr,
+          Maghrib: row.timings.timings.Maghrib,
+          Isha: row.timings.timings.Isha,
+        },
+      })),
+    };
   } catch (error) {
     console.error(
       "Prayer context lookup failed:",
       error instanceof Error ? error.message : error,
     );
-    return "";
+    return { text: "", rows: [] };
   }
 }
 
@@ -1363,13 +1379,15 @@ async function generateTripDraftUncached(
   const verifiedPlaces = input.destination
     ? await loadVerifiedPlaces(input.destination)
     : "";
-  const prayerContext = input.destination
-    ? await loadPrayerContext({
-        destination: input.destination,
-        startDate: input.startDate,
-        endDate: input.endDate,
-      })
-    : "";
+  const prayer =
+    input.destination
+      ? await loadPrayerContext({
+          destination: input.destination,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        })
+      : { text: "", rows: [] };
+  const prayerContext = prayer.text;
 
   const dateInstruction =
     input.startDate && input.endDate
@@ -1385,6 +1403,10 @@ async function generateTripDraftUncached(
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
       "Use 3-4 main activities per day plus prayer and meal stops; keep each day to at most 6 entries. Group nearby places to avoid backtracking.",
       "Include meals at sensible times and a short break around Dhuhr, Asr and Maghrib. On Fridays keep the midday window free for Jummah.",
+      "If any trip date is a Friday, always include Jummah at a mosque around Dhuhr. Never say Jummah is not applicable when the trip includes a Friday.",
+      "Place every prayer stop at the exact prayer time provided. Do not put Asr or Maghrib hours away from those times.",
+      "Use the nearest practical airport to the origin. Do not route through a distant city such as Bangkok unless the traveler asks for it.",
+      "Only name a halal venue when it is in the verified list or clearly known; otherwise say to confirm halal status.",
       "Never schedule activities between 22:30 and 06:30 local time unless the traveler explicitly asks for a sunrise, Fajr or night experience.",
       "Plan every date from the start date to the end date inclusive, one day object per date.",
       "Use 24-hour times (HH:MM) and ISO dates (YYYY-MM-DD). Times are local to the destination.",
@@ -1451,7 +1473,9 @@ async function generateTripDraftUncached(
     endDate: input.endDate,
   });
 
-  return itinerary;
+  return aiTripDraftSchema.parse(
+    applyPrayerGuardrails(itinerary, prayer.rows),
+  );
 }
 
 export async function estimateDraftBudget(input: {
