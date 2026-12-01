@@ -5,7 +5,9 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { prisma } from "../lib/prisma.js";
 import { geocodeAddress } from "./geocode.js";
 import {
+  aiItineraryRevisionModelSchema,
   aiItineraryRevisionSchema,
+  aiTripDraftModelSchema,
   aiTripDraftSchema,
   type AiItineraryRevision,
   type AiRevisionOperation,
@@ -16,7 +18,7 @@ type AiProvider = "gateway" | "google" | "openai" | "anthropic";
 
 const PROVIDER_DEFAULT_MODELS: Record<AiProvider, string> = {
   gateway: "anthropic/claude-haiku-5.5",
-  google: "gemini-2.5-flash",
+  google: "gemini-3-flash-preview",
   openai: "gpt-4o-mini",
   anthropic: "claude-haiku-4.5",
 };
@@ -177,7 +179,7 @@ export async function generateTripDraft(input: {
   const { model } = resolveModel();
   const { output } = await generateText({
     model,
-    output: Output.object({ schema: aiTripDraftSchema }),
+    output: Output.object({ schema: aiTripDraftModelSchema }),
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
@@ -203,8 +205,9 @@ export async function generateTripDraft(input: {
   });
 
   if (!output) throw new Error("The AI did not return an itinerary.");
+  // normalizeDraft repairs ordering/casing and then validates with the strict schema.
   return normalizeDraft({
-    draft: output,
+    draft: output as AiTripDraft,
     startDate: input.startDate,
     endDate: input.endDate,
   });
@@ -322,7 +325,7 @@ export async function generateItineraryRevision(input: {
   const { model } = resolveModel();
   const { output } = await generateText({
     model,
-    output: Output.object({ schema: aiItineraryRevisionSchema }),
+    output: Output.object({ schema: aiItineraryRevisionModelSchema }),
     system: [
       "You revise an existing travel itinerary.",
       "Return a short summary and a list of operations only.",
@@ -345,7 +348,25 @@ export async function generateItineraryRevision(input: {
   });
 
   if (!output) throw new Error("The AI did not return any changes.");
-  return output;
+  // The model may return explicit nulls for fields that are optional in the
+  // strict discriminated union; drop those before validating.
+  const operations = output.operations.map((operation) => {
+    const cleaned: Record<string, unknown> = { ...operation };
+    for (const key of [
+      "date",
+      "activityId",
+      "title",
+      "startTime",
+      "endTime",
+    ]) {
+      if (cleaned[key] === null) delete cleaned[key];
+    }
+    return cleaned;
+  });
+  return aiItineraryRevisionSchema.parse({
+    summary: output.summary,
+    operations,
+  });
 }
 
 export async function applyRevision(input: {

@@ -50,7 +50,7 @@ services:
       - key: JOB_WORKER_ENABLED
         value: "true"
       - key: AI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3-flash-preview
       - key: GOOGLE_GENERATIVE_AI_API_KEY
         sync: false
       - key: ADMIN_EMAILS

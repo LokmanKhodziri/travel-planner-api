@@ -92,6 +92,55 @@ export const aiApplyRevisionSchema = z.object({
   operations: z.array(aiRevisionOperationSchema).min(1).max(20),
 });
 
+// Simplified schemas sent to the model. Some providers (notably Gemini) reject
+// regex, length and array-size constraints as "too many states", so the model
+// schema stays permissive and the strict schemas above validate the result.
+const modelActivitySchema = z.object({
+  title: z.string(),
+  description: z.string().nullable().optional(),
+  address: z.string().nullable().optional(),
+  startTime: z.string(),
+  endTime: z.string(),
+});
+
+export const aiTripDraftModelSchema = z.object({
+  title: z.string(),
+  description: z.string(),
+  destinationCity: z.string().nullable().optional(),
+  currency: z.string(),
+  startDate: z.string(),
+  endDate: z.string(),
+  dateSuggestions: z.array(
+    z.object({
+      startDate: z.string(),
+      endDate: z.string(),
+      reason: z.string(),
+    }),
+  ),
+  days: z.array(
+    z.object({
+      date: z.string(),
+      activities: z.array(modelActivitySchema),
+    }),
+  ),
+});
+
+export const aiItineraryRevisionModelSchema = z.object({
+  summary: z.string(),
+  operations: z.array(
+    z.object({
+      type: z.enum(["add_activity", "update_activity", "delete_activity"]),
+      date: z.string().nullable().optional(),
+      activityId: z.string().nullable().optional(),
+      title: z.string().nullable().optional(),
+      description: z.string().nullable().optional(),
+      address: z.string().nullable().optional(),
+      startTime: z.string().nullable().optional(),
+      endTime: z.string().nullable().optional(),
+    }),
+  ),
+});
+
 export type AiTripDraft = z.infer<typeof aiTripDraftSchema>;
 export type AiRevisionOperation = z.infer<typeof aiRevisionOperationSchema>;
 export type AiItineraryRevision = z.infer<typeof aiItineraryRevisionSchema>;
