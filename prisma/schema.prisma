@@ -64,6 +64,7 @@ enum JobStatus {
 enum NotificationType {
   FOLLOW
   TRIP_SHARED
+  TRIP_ADDED
 }
 
 enum ReportReason {

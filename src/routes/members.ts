@@ -125,6 +125,30 @@ router.post("/", async (req: AuthRequest, res) => {
       },
       select: memberSelect,
     });
+
+    try {
+      await prisma.notification.upsert({
+        where: {
+          userId_actorId_type_tripId: {
+            userId: user.id,
+            actorId: req.user!.id,
+            type: "TRIP_ADDED",
+            tripId: trip.id,
+          },
+        },
+        create: {
+          userId: user.id,
+          actorId: req.user!.id,
+          type: "TRIP_ADDED",
+          tripId: trip.id,
+        },
+        update: {},
+      });
+    } catch (notificationError) {
+      // Membership is the source of truth; the notification is best-effort.
+      console.error("Failed to create trip-member notification:", notificationError);
+    }
+
     res.status(201).json(member);
   } catch (e) {
     console.error(e);
@@ -199,6 +223,19 @@ router.delete("/:memberId", async (req: AuthRequest, res) => {
     }
 
     await prisma.tripMember.delete({ where: { id: member.id } });
+
+    try {
+      await prisma.notification.deleteMany({
+        where: {
+          userId: member.userId,
+          tripId,
+          type: "TRIP_ADDED",
+        },
+      });
+    } catch (notificationError) {
+      console.error("Failed to remove trip-member notification:", notificationError);
+    }
+
     res.json({ success: true });
   } catch (e) {
     console.error(e);
