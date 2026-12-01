@@ -61,23 +61,26 @@ function modelIdFor(provider: AiProvider) {
     : configured;
 }
 
+function createModel(provider: AiProvider, modelId: string) {
+  switch (provider) {
+    case "gateway":
+      return gateway(modelId);
+    case "google":
+      return google(modelId);
+    case "openai":
+      return openai(modelId);
+    case "groq":
+      return groq(modelId);
+    case "anthropic":
+      return anthropic(modelId);
+  }
+}
+
 function resolveModel() {
   const provider = providerFromEnv();
   if (!provider) throw new Error("AI_NOT_CONFIGURED");
   const modelId = modelIdFor(provider);
-
-  switch (provider) {
-    case "gateway":
-      return { provider, modelId, model: gateway(modelId) };
-    case "google":
-      return { provider, modelId, model: google(modelId) };
-    case "openai":
-      return { provider, modelId, model: openai(modelId) };
-    case "groq":
-      return { provider, modelId, model: groq(modelId) };
-    case "anthropic":
-      return { provider, modelId, model: anthropic(modelId) };
-  }
+  return { provider, modelId, model: createModel(provider, modelId) };
 }
 
 // Gemini's free tier is capacity-constrained; try healthier models in order.
@@ -91,16 +94,30 @@ const GOOGLE_FALLBACK_MODELS = [
   "gemini-3-flash-preview",
 ];
 
+const GROQ_FALLBACK_MODELS = [
+  "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
+  "meta-llama/llama-4-scout-17b-16e-instruct",
+  "llama-3.1-8b-instant",
+];
+
 function modelCandidates() {
   const primary = resolveModel();
-  if (primary.provider !== "google") return [primary];
-  const ids = [primary.modelId, ...GOOGLE_FALLBACK_MODELS].filter(
+  const fallbacks =
+    primary.provider === "google"
+      ? GOOGLE_FALLBACK_MODELS
+      : primary.provider === "groq"
+        ? GROQ_FALLBACK_MODELS
+        : [];
+  if (fallbacks.length === 0) return [primary];
+
+  const ids = [primary.modelId, ...fallbacks].filter(
     (id, index, all) => all.indexOf(id) === index,
   );
   return ids.map((modelId) => ({
-    provider: "google" as const,
+    provider: primary.provider,
     modelId,
-    model: google(modelId),
+    model: createModel(primary.provider, modelId),
   }));
 }
 
