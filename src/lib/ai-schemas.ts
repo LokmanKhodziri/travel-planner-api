@@ -34,16 +34,16 @@ export const aiDateSuggestionSchema = z.object({
 });
 
 export const aiDraftBudgetSchema = z.object({
-  totalAmount: z.number().min(0).max(10_000_000),
+  totalAmount: z.number().min(0).max(1_000_000_000),
   categoryBudgets: z
-    .partialRecord(expenseCategorySchema, z.number().min(0).max(10_000_000))
+    .partialRecord(expenseCategorySchema, z.number().min(0).max(1_000_000_000))
     .optional(),
 });
 
 export const aiDraftExpenseSchema = z.object({
   title: z.string().trim().min(1).max(140),
   category: expenseCategorySchema,
-  amount: z.number().min(0).max(10_000_000),
+  amount: z.number().min(0).max(1_000_000_000),
   date: dateString,
   notes: z.string().trim().max(400).nullable().optional(),
 });
@@ -68,6 +68,7 @@ export const aiTripDraftRequestSchema = z
   .object({
     prompt: z.string().trim().min(10, "Describe the trip in a little more detail").max(4000),
     context: z.string().trim().max(6000).optional(),
+    destination: z.string().trim().max(160).optional(),
     answers: z
       .array(
         z.object({
@@ -212,7 +213,7 @@ export const aiBillTextRequestSchema = z.object({
 export const aiBillScanResultSchema = z.object({
   isReceipt: z.boolean(),
   title: z.string().trim().max(140),
-  amount: z.number().min(0).max(10_000_000),
+  amount: z.number().min(0).max(1_000_000_000),
   currency: z.string().trim().regex(/^[A-Z]{3}$/),
   date: dateString,
   category: expenseCategorySchema,
