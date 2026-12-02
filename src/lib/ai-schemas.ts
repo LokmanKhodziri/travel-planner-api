@@ -284,6 +284,11 @@ const modelActivitySchema = z.object({
   kind: z.string(),
 });
 
+export const aiDraftDayModelSchema = z.object({
+  date: z.string(),
+  activities: z.array(modelActivitySchema),
+});
+
 const modelBudgetSchema = z.object({
   totalAmount: z.number(),
   categoryBudgets: z.object({

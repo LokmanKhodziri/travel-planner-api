@@ -254,6 +254,55 @@ test("a missing return journey is a warning", async () => {
   );
 });
 
+test("a draft with places but no verified stops is an error", async () => {
+  const report = await validateItinerary({
+    draft: draft({
+      date: "2026-12-08",
+      activities: [
+        {
+          title: "Somewhere generic",
+          startTime: "09:00",
+          endTime: "10:00",
+          kind: "activity",
+        },
+        {
+          title: "Return flight",
+          startTime: "16:00",
+          endTime: "18:00",
+          kind: "transport",
+        },
+      ],
+    }),
+    places: [museum],
+    prayerRows: rows,
+    travel: noTravel,
+  });
+  assert.ok(
+    report.errors.some(
+      (issue) =>
+        issue.code === "PLACE_NOT_VERIFIED" &&
+        /None of the activities/.test(issue.message),
+    ),
+  );
+});
+
+test("missing days in the trip range are errors", async () => {
+  const base = draft({
+    date: "2026-12-08",
+    activities: [
+      { title: "Museum", startTime: "09:00", endTime: "10:00", placeId: "museum" },
+    ],
+  });
+  base.endDate = "2026-12-09";
+  const report = await validateItinerary({
+    draft: base,
+    places: [museum],
+    prayerRows: rows,
+    travel: noTravel,
+  });
+  assert.ok(report.errors.some((issue) => issue.code === "INVALID_DATE"));
+});
+
 test("invalid times and dates are errors", async () => {
   const report = await validateItinerary({
     draft: draft({

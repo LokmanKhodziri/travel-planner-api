@@ -169,24 +169,120 @@ export function linkDraftToCatalogue(
 
 export function formatPlaceCatalogueForPrompt(
   places: VerifiedPlace[],
-  limit = 12,
-) {  return places
+  limit = 10,
+) {
+  return places
     .slice(0, limit)
     .map((place) => {
       const details = [
         place.category,
         place.rating ? `${place.rating.toFixed(1)} stars` : "",
         place.address,
-        place.openingHours?.length
-          ? `hours: ${place.openingHours.join(" / ")}`
-          : "",
-        place.halalStatus === "unknown"
-          ? ""
-          : `halal: ${place.halalStatus} (${place.verificationSource ?? "source not stated"})`,
       ].filter(Boolean);
       return `- [${place.placeId}] ${place.name} | ${details.join(" | ")}`;
     })
     .join("\n");
+}
+
+const FOOD_WORDS =
+  /\b(breakfast|brunch|lunch|dinner|meal|food|restaurant|cafe|coffee|snack|eat|dining)\b/i;
+const PRAYER_WORDS = /\b(prayer|mosque|masjid|surau|jummah|juma'?ah)\b/i;
+const ACTIVITY_WORDS =
+  /\b(museum|beach|walk|tour|visit|market|park|view|island|temple|snorkel|swim|hike|jungle|shopping|mall|lagoon|cape|waterfall)\b/i;
+
+function activityKind(
+  activity: { title: string; kind?: string | null },
+): "food" | "prayer" | "activity" {
+  if (activity.kind === "food" || FOOD_WORDS.test(activity.title)) return "food";
+  if (activity.kind === "prayer" || PRAYER_WORDS.test(activity.title)) {
+    return "prayer";
+  }
+  return "activity";
+}
+
+function placeMatchesKind(
+  place: VerifiedPlace,
+  kind: "food" | "prayer" | "activity",
+) {
+  const category = `${place.category} ${place.name}`.toLowerCase();
+  if (kind === "food") {
+    return /halal|restaurant|cafe|food|eatery|bakery|coffee/.test(category);
+  }
+  if (kind === "prayer") {
+    return /mosque|masjid|surau|musalla|prayer/.test(category);
+  }
+  return /museum|beach|park|market|attraction|tourist|viewpoint|temple|island|nature|mall/.test(
+    category,
+  );
+}
+
+/**
+ * Replace generic model stops with the closest verified place of the same
+ * kind. This is deliberately conservative: it never substitutes transport or
+ * lodging, never reuses a place, and leaves the stop untouched when no
+ * plausible match exists.
+ */
+export function groundDraftActivities(
+  draft: AiTripDraft,
+  places: VerifiedPlace[],
+): AiTripDraft {
+  const used = new Set<string>();
+  for (const day of draft.days) {
+    for (const activity of day.activities) {
+      if (
+        activity.placeId &&
+        places.some((place) => place.placeId === activity.placeId)
+      ) {
+        used.add(activity.placeId);
+      }
+    }
+  }
+
+  const days = draft.days.map((day) => ({
+    ...day,
+    activities: day.activities.map((activity) => {
+      if (
+        activity.kind === "transport" ||
+        activity.kind === "lodging" ||
+        resolveVerifiedPlace(places, activity)
+      ) {
+        return activity;
+      }
+
+      const kind = activityKind(activity);
+      const words = normalizePlaceKey(activity.title)
+        .split(" ")
+        .filter((word) => word.length >= 4);
+
+      const candidates = places
+        .filter(
+          (place) =>
+            !used.has(place.placeId) && placeMatchesKind(place, kind),
+        )
+        .map((place) => {
+          const text = `${place.name} ${place.category}`.toLowerCase();
+          const keywordScore = words.filter((word) =>
+            text.includes(word),
+          ).length;
+          return { place, score: keywordScore };
+        })
+        .filter((item) => item.score > 0)
+        .sort((left, right) => right.score - left.score);
+
+      const match = candidates[0]?.place;
+      if (!match) return activity;
+
+      used.add(match.placeId);
+      return {
+        ...activity,
+        title: match.name,
+        address: match.address,
+        placeId: match.placeId,
+      };
+    }),
+  }));
+
+  return { ...draft, days };
 }
 
 export async function buildVerifiedPlaceCatalogue(input: {

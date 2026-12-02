@@ -158,6 +158,8 @@ export async function validateItinerary(
   const seenDates = new Set<string>();
   let activityCount = 0;
   let verifiedCount = 0;
+  let placeStops = 0;
+  let verifiedPlaceStops = 0;
 
   for (const day of input.draft.days) {
     if (day.date < startDate || day.date > endDate) {
@@ -221,9 +223,12 @@ export async function validateItinerary(
         title: activity.title,
         address: activity.address,
       });
+      const needsPlace = !isPrayer(activity) && !isTransport(activity);
+      if (needsPlace) placeStops += 1;
 
       if (place) {
         verifiedCount += 1;
+        if (needsPlace) verifiedPlaceStops += 1;
         if (!isOpenAt(place, day.date, startMinutes)) {
           warning(
             "OUTSIDE_OPENING_HOURS",
@@ -339,6 +344,28 @@ export async function validateItinerary(
         { day: lastDay?.date, activityTitle: last.title },
       );
     }
+  }
+
+  const totalDays =
+    Math.round(
+      (new Date(`${endDate}T00:00:00Z`).getTime() -
+        new Date(`${startDate}T00:00:00Z`).getTime()) /
+        86_400_000,
+    ) + 1;
+  for (let index = 0; index < totalDays; index += 1) {
+    const date = new Date(`${startDate}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + index);
+    const key = date.toISOString().slice(0, 10);
+    if (!seenDates.has(key)) {
+      error("INVALID_DATE", `The plan is missing ${key}.`, { day: key });
+    }
+  }
+
+  if (input.places.length > 0 && placeStops > 0 && verifiedPlaceStops === 0) {
+    error(
+      "PLACE_NOT_VERIFIED",
+      "None of the activities use a verified place. Add a destination or regenerate so the plan can be grounded in real places.",
+    );
   }
 
   return {

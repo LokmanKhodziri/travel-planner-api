@@ -16,6 +16,7 @@ import {
 import {
   buildVerifiedPlaceCatalogue,
   formatPlaceCatalogueForPrompt,
+  groundDraftActivities,
   linkDraftToCatalogue,
   normalizePlaceKey,
   resolveVerifiedPlace,
@@ -45,6 +46,8 @@ import {
   aiItineraryRevisionSchema,
   aiTripClarifyModelSchema,
   aiTripClarifySchema,
+  aiDraftDayModelSchema,
+  aiDraftDaySchema,
   aiTripDraftModelSchema,
   aiTripDraftSchema,
   type AiBillScanResult,
@@ -192,16 +195,34 @@ function modelCandidates() {
       : primary.provider === "groq"
         ? GROQ_FALLBACK_MODELS
         : [];
-  if (fallbacks.length === 0) return [primary];
+  const candidates =
+    fallbacks.length === 0
+      ? [primary]
+      : [primary.modelId, ...fallbacks]
+          .filter((id, index, all) => all.indexOf(id) === index)
+          .map((modelId) => ({
+            provider: primary.provider,
+            modelId,
+            model: createModel(primary.provider, modelId),
+          }));
 
-  const ids = [primary.modelId, ...fallbacks].filter(
-    (id, index, all) => all.indexOf(id) === index,
-  );
-  return ids.map((modelId) => ({
-    provider: primary.provider,
-    modelId,
-    model: createModel(primary.provider, modelId),
-  }));
+  // Groq's free tier caps input + output at 8k tokens per minute. If a full
+  // itinerary cannot fit, try Gemini as a second provider when it is configured.
+  if (
+    primary.provider === "groq" &&
+    (process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim())
+  ) {
+    for (const modelId of GOOGLE_FALLBACK_MODELS.slice(0, 2)) {
+      candidates.push({
+        provider: "google",
+        modelId,
+        model: createModel("google", modelId),
+      });
+    }
+  }
+
+  return candidates;
 }
 
 function isTransientAiError(error: unknown) {
@@ -210,6 +231,13 @@ function isTransientAiError(error: unknown) {
   }
   const message = error instanceof Error ? error.message : "";
   return /abort|timeout|timed out|fetch failed|network|ECONN/i.test(message);
+}
+
+function isTokenLimitError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /max completion tokens|json_validate_failed|failed to generate json|failed to validate json/i.test(
+    message,
+  );
 }
 
 async function generateStructured(input: {
@@ -222,8 +250,10 @@ async function generateStructured(input: {
   const candidates = modelCandidates();
   let lastError: unknown;
   let transient = false;
+  let skipProvider: AiProvider | null = null;
 
   for (const candidate of candidates) {
+    if (skipProvider === candidate.provider) continue;
     try {
       const result = await generateText({
         model: candidate.model,
@@ -253,6 +283,11 @@ async function generateStructured(input: {
     } catch (error) {
       lastError = error;
       transient = isTransientAiError(error);
+      if (candidate.provider === "groq" && isTokenLimitError(error)) {
+        // Groq's 8k TPM ceiling will not fit a full itinerary; move on to the
+        // next provider rather than retrying the same token budget.
+        skipProvider = "groq";
+      }
     }
   }
 
@@ -665,6 +700,18 @@ function normalizeDraft(input: {
     throw new Error("The AI did not return any days inside the selected dates.");
   }
 
+  const tripDayCount =
+    Math.round(
+      (new Date(`${draft.endDate}T00:00:00Z`).getTime() -
+        new Date(`${draft.startDate}T00:00:00Z`).getTime()) /
+        86_400_000,
+    ) + 1;
+
+  draft.title = draft.title.replace(
+    /^(\d+)([- ])Days?\b/i,
+    `${tripDayCount}$2Day${tripDayCount === 1 ? "" : "s"}`,
+  );
+
   // When the model chooses the dates, make the trip range match the days it
   // actually planned instead of leaving an empty multi-week window.
   if (!input.startDate || !input.endDate) {
@@ -672,12 +719,6 @@ function normalizeDraft(input: {
     draft.endDate = draft.days[draft.days.length - 1].date;
   }
 
-  const tripDayCount =
-    Math.round(
-      (new Date(`${draft.endDate}T00:00:00Z`).getTime() -
-        new Date(`${draft.startDate}T00:00:00Z`).getTime()) /
-        86_400_000,
-    ) + 1;
   const todayKey = new Date().toISOString().slice(0, 10);
 
   draft.dateSuggestions = draft.dateSuggestions
@@ -1356,6 +1397,114 @@ interface TripDraftInput {
   interests?: string[];
 }
 
+async function fillMissingDays(input: {
+  draft: AiTripDraft;
+  dates: string[];
+  destination: string | null;
+  prompt: string;
+  answers?: { id: string; answer: string }[];
+  verifiedPlaces: string;
+  prayerRows: PrayerRow[];
+}): Promise<AiTripDraft> {
+  const days = [...input.draft.days];
+
+  for (const date of input.dates.slice(0, 5)) {
+    const row = input.prayerRows.find((item) => item.date === date);
+    const prayerText = row
+      ? `Prayer times for ${date}: Fajr ${row.timings.Fajr}, Dhuhr ${row.timings.Dhuhr}, Asr ${row.timings.Asr}, Maghrib ${row.timings.Maghrib}, Isha ${row.timings.Isha}.`
+      : `No exact prayer times are available for ${date}. Use approximate local times and still include prayer breaks.`;
+
+    try {
+      const output = (await generateStructured({
+        schema: aiDraftDayModelSchema,
+        scope: "draft-day",
+        maxOutputTokens: providerFromEnv() === "groq" ? 900 : 1400,
+        system: [
+          "You are completing one day of a Muslim-friendly itinerary.",
+          "Return exactly one day object with the given date.",
+          "Use 3-4 main activities plus prayer and meal stops, at most 5 entries.",
+          "Use only the verified placeIds provided; never invent a place ID or venue.",
+          "Set kind to activity, food, prayer, transport, lodging or other.",
+          "Place prayers at the exact local times. If the date is a Friday, include Jummah around Dhuhr and keep the midday window free.",
+          "Return only the structured day.",
+        ].join(" "),
+        prompt: [
+          `Trip: ${input.draft.title}`,
+          `Destination: ${input.destination ?? input.draft.destinationCity ?? "unknown"}`,
+          `Original request: ${input.prompt}`,
+          input.answers?.length
+            ? `Clarifications: ${input.answers
+                .map((answer) => `${answer.id}: ${answer.answer}`)
+                .join("; ")}`
+            : "",
+          `Complete exactly ${date}. Do not return other dates.`,
+          prayerText,
+          input.verifiedPlaces
+            ? `Verified places (use these placeIds):\n${input.verifiedPlaces}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      })) as z.infer<typeof aiDraftDayModelSchema>;
+
+      const kind = output.activities.map((activity) => {
+        const value = activity.kind.trim().toLowerCase();
+        return [
+          "activity",
+          "food",
+          "prayer",
+          "transport",
+          "lodging",
+          "other",
+        ].includes(value)
+          ? value
+          : "activity";
+      });
+
+      const day = aiDraftDaySchema.parse({
+        date,
+        activities: output.activities.map((activity, index) => ({
+          title: activity.title,
+          description: activity.description.trim() || null,
+          address: activity.address.trim() || null,
+          startTime: activity.startTime,
+          endTime: activity.endTime,
+          placeId: activity.placeId.trim() || null,
+          kind: kind[index],
+        })),
+      });
+
+      const existing = days.findIndex((item) => item.date === date);
+      if (existing >= 0) days[existing] = day;
+      else days.push(day);
+    } catch (error) {
+      console.error(
+        `AI failed to complete ${date}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  return {
+    ...input.draft,
+    days: days.sort((left, right) => left.date.localeCompare(right.date)),
+  };
+}
+
+function datesBetween(startDate: string, endDate: string) {
+  const dates: string[] = [];
+  const cursor = new Date(`${startDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime())) {
+    return dates;
+  }
+  while (cursor <= end && dates.length < 21) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
 export async function generateTripDraft(
   input: TripDraftInput,
 ): Promise<{ draft: AiTripDraft; validation: ItineraryValidationReport }> {
@@ -1394,11 +1543,13 @@ async function generateTripDraftUncached(
   const output = await generateStructured({
     schema: aiTripDraftModelSchema,
     scope: "draft",
-    maxOutputTokens: 5000,
+    // Groq's free tier caps input + output at 8k tokens per minute. A 5k
+    // completion leaves no room for the verified-place and prayer context.
+    maxOutputTokens: providerFromEnv() === "groq" ? 3000 : 5000,
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
-      "Use 3-4 main activities per day plus prayer and meal stops; keep each day to at most 6 entries. Group nearby places to avoid backtracking.",
+      "Use 3-4 main activities per day plus prayer and meal stops; keep each day to at most 5 entries. Group nearby places to avoid backtracking.",
       "Include meals at sensible times and a short break around Dhuhr, Asr and Maghrib. On Fridays keep the midday window free for Jummah.",
       "If any trip date is a Friday, always include Jummah at a mosque around Dhuhr. Never say Jummah is not applicable when the trip includes a Friday.",
       "Place every prayer stop at the exact prayer time provided. Do not put Asr or Maghrib hours away from those times.",
@@ -1485,17 +1636,84 @@ async function generateTripDraftUncached(
     endDate: input.endDate,
   });
 
-  const guarded = linkDraftToCatalogue(
-    repairTimelineOverlaps(
-      aiTripDraftSchema.parse(applyPrayerGuardrails(itinerary, prayer.rows)),
+  let places = catalogue.places;
+  let prayerRows = prayer.rows;
+  let centre = catalogue.center;
+
+  // Legacy clients may leave the destination field empty. Ground the
+  // post-processing with the model's destination rather than returning an
+  // entirely unverified plan.
+  if (
+    (places.length === 0 || prayerRows.length === 0) &&
+    itinerary.destinationCity
+  ) {
+    if (places.length === 0) {
+      const fallback = await buildVerifiedPlaceCatalogue({
+        destination: itinerary.destinationCity,
+      });
+      places = fallback.places;
+      centre = fallback.center;
+    }
+    if (prayerRows.length === 0) {
+      const fallback = await loadPrayerContext({
+        destination: itinerary.destinationCity,
+        startDate: itinerary.startDate,
+        endDate: itinerary.endDate,
+      });
+      prayerRows = fallback.rows;
+    }
+  }
+
+  let destinationZone = centre
+    ? timeZoneForCoords(centre.latitude, centre.longitude)
+    : null;
+  const zoneSource = input.destination ?? itinerary.destinationCity;
+  if (!destinationZone && zoneSource) {
+    try {
+      const geocoded = await geocodeAddress(zoneSource);
+      destinationZone = timeZoneForCoords(
+        geocoded.latitude,
+        geocoded.longitude,
+      );
+    } catch {
+      // Keep the model timezone when the destination cannot be geocoded.
+    }
+  }
+  if (destinationZone) {
+    itinerary.timeZone = destinationZone;
+  }
+
+  const expectedDates = datesBetween(itinerary.startDate, itinerary.endDate);
+  const missingDates = expectedDates.filter(
+    (date) => !itinerary.days.some((day) => day.date === date),
+  );
+  if (missingDates.length > 0) {
+    const completed = await fillMissingDays({
+      draft: itinerary,
+      dates: missingDates,
+      destination: input.destination ?? itinerary.destinationCity ?? null,
+      prompt: input.prompt,
+      answers: input.answers,
+      verifiedPlaces: formatPlaceCatalogueForPrompt(places),
+      prayerRows,
+    });
+    itinerary.days = completed.days;
+  }
+
+  const guarded = groundDraftActivities(
+    linkDraftToCatalogue(
+      repairTimelineOverlaps(
+        aiTripDraftSchema.parse(applyPrayerGuardrails(itinerary, prayerRows)),
+      ),
+      places,
     ),
-    catalogue.places,
+    places,
   );
 
   const validation = await validateItinerary({
     draft: guarded,
-    places: catalogue.places,
-    prayerRows: prayer.rows,
+    places,
+    prayerRows,
     travel: travelBetweenVerifiedPlaces,
   });
 

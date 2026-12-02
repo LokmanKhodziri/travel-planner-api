@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   formatPlaceCatalogueForPrompt,
+  groundDraftActivities,
   linkDraftToCatalogue,
   mergeVerifiedPlaces,
   normalizePlaceKey,
@@ -130,4 +131,73 @@ test("draft IDs are linked to the catalogue or cleared", () => {
   const linked = linkDraftToCatalogue(draft, [museum, cafe]);
   assert.equal(linked.days[0].activities[0].placeId, "place-museum");
   assert.equal(linked.days[0].activities[1].placeId, null);
+});
+
+test("generic stops are grounded in matching verified places", () => {
+  const beach: VerifiedPlace = {
+    placeId: "place-beach",
+    name: "Patong Beach",
+    address: "Patong, Phuket",
+    location: { lat: 7.9, lng: 98.3 },
+    category: "Beach",
+    halalStatus: "unknown",
+  };
+  const draft: AiTripDraft = {
+    title: "Grounding",
+    description: "Test",
+    destinationCity: "Phuket",
+    currency: "THB",
+    timeZone: "Asia/Bangkok",
+    startDate: "2026-12-08",
+    endDate: "2026-12-08",
+    dateSuggestions: [
+      { startDate: "2026-12-08", endDate: "2026-12-08", reason: "Test" },
+    ],
+    days: [
+      {
+        date: "2026-12-08",
+        activities: [
+          {
+            title: "Museum Visit",
+            description: null,
+            address: null,
+            startTime: "09:00",
+            endTime: "10:00",
+            kind: "activity",
+          },
+          {
+            title: "Breakfast (Halal)",
+            description: null,
+            address: null,
+            startTime: "10:30",
+            endTime: "11:00",
+            kind: "food",
+          },
+          {
+            title: "Patong Beach Walk",
+            description: null,
+            address: null,
+            startTime: "11:30",
+            endTime: "12:30",
+            kind: "activity",
+          },
+          {
+            title: "Flight to Phuket",
+            description: null,
+            address: null,
+            startTime: "14:00",
+            endTime: "16:00",
+            kind: "transport",
+          },
+        ],
+      },
+    ],
+  };
+
+  const grounded = groundDraftActivities(draft, [museum, cafe, beach]);
+  const activities = grounded.days[0].activities;
+  assert.equal(activities[0].placeId, "place-museum");
+  assert.equal(activities[1].placeId, "place-cafe");
+  assert.equal(activities[2].placeId, "place-beach");
+  assert.equal(activities[3].placeId, undefined);
 });
