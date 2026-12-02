@@ -316,10 +316,16 @@ export async function validateItinerary(
 
         const travelMinutes = estimate.durationSeconds / 60;
         const gap = toStart - fromEnd;
-        if (gap < travelMinutes + (input.bufferMinutes ?? 10)) {
+        if (gap < travelMinutes) {
           error(
             "TRAVEL_TIME_CONFLICT",
             `${from.title} → ${to.title} needs about ${Math.ceil(travelMinutes)} minutes of travel, but only ${gap} minutes are free.`,
+            { day: day.date, activityTitle: to.title },
+          );
+        } else if (gap < travelMinutes + (input.bufferMinutes ?? 10)) {
+          warning(
+            "TRAVEL_TIME_CONFLICT",
+            `${from.title} → ${to.title} is tight: ${Math.ceil(travelMinutes)} minutes of travel in a ${gap}-minute gap.`,
             { day: day.date, activityTitle: to.title },
           );
         }

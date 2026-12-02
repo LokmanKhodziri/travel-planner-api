@@ -244,8 +244,8 @@ export function repairTimelineOverlaps(
       ...(row
         ? (["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"] as const).map(
             (name) => {
-              const start = minutes(row.timings[name]) ?? 0;
-              return { start, end: start + 30 };
+              const at = minutes(row.timings[name]) ?? 0;
+              return { start: at - 15, end: at + 30 };
             },
           )
         : []),

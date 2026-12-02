@@ -154,6 +154,28 @@ test("an impossible travel gap is an error", async () => {
   );
 });
 
+test("a tight but possible travel gap is a warning", async () => {
+  const report = await validateItinerary({
+    draft: draft({
+      date: "2026-12-08",
+      activities: [
+        { title: "Museum", startTime: "09:00", endTime: "10:00", placeId: "museum" },
+        { title: "Lunch", startTime: "10:20", endTime: "11:20", placeId: "cafe", kind: "food" },
+      ],
+    }),
+    places: [museum, cafe],
+    prayerRows: rows,
+    travel: async () => ({ durationSeconds: 15 * 60 }),
+  });
+  assert.equal(
+    report.errors.some((issue) => issue.code === "TRAVEL_TIME_CONFLICT"),
+    false,
+  );
+  assert.ok(
+    report.warnings.some((issue) => issue.code === "TRAVEL_TIME_CONFLICT"),
+  );
+});
+
 test("Friday without Jummah is an error", async () => {
   const report = await validateItinerary({
     draft: draft({
