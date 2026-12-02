@@ -33,7 +33,7 @@ export const aiDraftActivitySchema = z.object({
   address: z.string().trim().max(240).nullable().optional(),
   startTime: timeString,
   endTime: timeString,
-  placeId: z.string().trim().max(200).nullable().optional(),
+  placeId: z.string().trim().max(512).nullable().optional(),
   kind: draftActivityKindSchema.nullable().optional(),
 });
 

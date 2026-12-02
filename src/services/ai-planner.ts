@@ -261,7 +261,8 @@ async function generateStructured(input: {
         maxOutputTokens: input.maxOutputTokens,
         abortSignal: AbortSignal.timeout(20_000),
         providerOptions:
-          candidate.provider === "google"
+          candidate.provider === "google" &&
+          candidate.modelId.includes("flash-lite")
             ? { google: { thinkingConfig: { thinkingLevel: "minimal" } } }
             : undefined,
         output: Output.object({ schema: input.schema }),
@@ -1543,9 +1544,7 @@ async function generateTripDraftUncached(
   const output = await generateStructured({
     schema: aiTripDraftModelSchema,
     scope: "draft",
-    // Groq's free tier caps input + output at 8k tokens per minute. A 5k
-    // completion leaves no room for the verified-place and prayer context.
-    maxOutputTokens: providerFromEnv() === "groq" ? 3000 : 5000,
+    maxOutputTokens: 5000,
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
