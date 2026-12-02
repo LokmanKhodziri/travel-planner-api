@@ -1423,7 +1423,7 @@ async function fillMissingDays(input: {
         system: [
           "You are completing one day of a Muslim-friendly itinerary.",
           "Return exactly one day object with the given date.",
-          "Use 3-4 main activities plus prayer and meal stops, at most 5 entries.",
+          "Use 2-3 main activities plus prayer and meal stops, at most 4 entries.",
           "Use only the verified placeIds provided; never invent a place ID or venue.",
           "Set kind to activity, food, prayer, transport, lodging or other.",
           "Place prayers at the exact local times. If the date is a Friday, include Jummah around Dhuhr and keep the midday window free.",
@@ -1548,7 +1548,7 @@ async function generateTripDraftUncached(
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
-      "Use 3-4 main activities per day plus prayer and meal stops; keep each day to at most 5 entries. Group nearby places to avoid backtracking.",
+      "Use 2-3 main activities per day plus prayer and meal stops; keep each day to at most 4 entries. Group nearby places to avoid backtracking.",
       "Include meals at sensible times and a short break around Dhuhr, Asr and Maghrib. On Fridays keep the midday window free for Jummah.",
       "If any trip date is a Friday, always include Jummah at a mosque around Dhuhr. Never say Jummah is not applicable when the trip includes a Friday.",
       "Place every prayer stop at the exact prayer time provided. Do not put Asr or Maghrib hours away from those times.",
