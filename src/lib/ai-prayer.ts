@@ -291,10 +291,10 @@ export function repairTimelineOverlaps(
           previousEnd = Math.max(previousEnd, end);
           continue;
         }
-        if (start < previousEnd + 15) {
+        if (start < previousEnd + 30) {
           const duration = Math.max(end - start, 30);
-          activity.startTime = clock(previousEnd + 15);
-          activity.endTime = clock(previousEnd + 15 + duration);
+          activity.startTime = clock(previousEnd + 30);
+          activity.endTime = clock(previousEnd + 30 + duration);
         }
         previousEnd = Math.max(previousEnd, minutes(activity.endTime) ?? end);
       }
