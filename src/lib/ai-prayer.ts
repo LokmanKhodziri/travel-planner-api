@@ -232,16 +232,30 @@ function isPrayerTitle(title: string) {
  * times; other stops are moved out of the prayer window and then pushed apart.
  * The LLM repair loop handles anything that remains.
  */
-export function repairTimelineOverlaps(draft: AiTripDraft): AiTripDraft {
+export function repairTimelineOverlaps(
+  draft: AiTripDraft,
+  rows: PrayerRow[] = [],
+): AiTripDraft {
   const days = draft.days.map((day) => {
     const activities = day.activities.map((activity) => ({ ...activity }));
+    const row = rows.find((item) => item.date === day.date);
 
-    const prayerWindows = activities
-      .filter((activity) => isPrayerTitle(activity.title))
-      .map((activity) => ({
-        start: minutes(activity.startTime) ?? 0,
-        end: minutes(activity.endTime) ?? 0,
-      }));
+    const prayerWindows = [
+      ...(row
+        ? (["Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"] as const).map(
+            (name) => {
+              const start = minutes(row.timings[name]) ?? 0;
+              return { start, end: start + 30 };
+            },
+          )
+        : []),
+      ...activities
+        .filter((activity) => isPrayerTitle(activity.title))
+        .map((activity) => ({
+          start: minutes(activity.startTime) ?? 0,
+          end: minutes(activity.endTime) ?? 0,
+        })),
+    ];
 
     for (let pass = 0; pass < 2; pass += 1) {
       for (const activity of activities) {

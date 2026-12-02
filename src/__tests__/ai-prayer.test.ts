@@ -125,6 +125,23 @@ test("overlaps are repaired around anchored prayer times", () => {
   }
 });
 
+test("repair uses Aladhan prayer rows even without a prayer stop", () => {
+  const result = repairTimelineOverlaps(
+    draft({
+      date: "2026-12-09",
+      activities: [
+        { title: "Transfer", startTime: "12:00", endTime: "13:30" },
+      ],
+    }),
+    rows,
+  );
+  const transfer = result.days[0].activities[0];
+  assert.ok(
+    (transfer.startTime ?? "00:00") >= "12:45",
+    `expected transfer after Dhuhr, got ${transfer.startTime}`,
+  );
+});
+
 test("combined prayers are split onto the real times", () => {
   const result = applyPrayerGuardrails(
     draft({

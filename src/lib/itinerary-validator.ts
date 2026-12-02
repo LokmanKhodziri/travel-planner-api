@@ -87,7 +87,7 @@ function isJummah(activity: { title: string }) {
 function isTransport(activity: { title: string; kind?: string | null }) {
   return (
     activity.kind === "transport" ||
-    /\b(drive|flight|travel|transfer|train|bus|ferry|airport|depart|return)\b/i.test(
+    /\b(drive|flight|fly|travel|transfer|train|bus|ferry|airport|depart\w*|return\w*)\b/i.test(
       activity.title,
     )
   );

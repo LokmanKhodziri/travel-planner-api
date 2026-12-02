@@ -1703,6 +1703,7 @@ async function generateTripDraftUncached(
     linkDraftToCatalogue(
       repairTimelineOverlaps(
         aiTripDraftSchema.parse(applyPrayerGuardrails(itinerary, prayerRows)),
+        prayerRows,
       ),
       places,
     ),
