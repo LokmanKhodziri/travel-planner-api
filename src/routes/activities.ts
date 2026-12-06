@@ -292,6 +292,17 @@ router.post("/optimize-day", async (req: AuthRequest, res) => {
       return;
     }
 
+    const locations = await prisma.location.findMany({
+      where: { tripId },
+      select: { locationTitle: true, latitude: true, longitude: true },
+    });
+    const locationByTitle = new Map(
+      locations.map((location) => [
+        location.locationTitle.trim().toLowerCase(),
+        { latitude: location.latitude, longitude: location.longitude },
+      ]),
+    );
+
     const points: RouteActivity[] = [];
     for (const activity of dayActivities) {
       if (activity.latitude != null && activity.longitude != null) {
@@ -305,35 +316,47 @@ router.post("/optimize-day", async (req: AuthRequest, res) => {
         });
         continue;
       }
-      if (!activity.address) {
-        res.status(400).json({
-          error: `"${activity.title}" needs an address before the route can be optimized.`,
-        });
-        return;
-      }
-      try {
-        const geocoded = await geocodeAddress(activity.address);
-        await prisma.itineraryActivity.update({
-          where: { id: activity.id },
-          data: {
+      if (activity.address) {
+        try {
+          const geocoded = await geocodeAddress(activity.address);
+          await prisma.itineraryActivity.update({
+            where: { id: activity.id },
+            data: {
+              latitude: geocoded.latitude,
+              longitude: geocoded.longitude,
+            },
+          });
+          points.push({
+            id: activity.id,
+            title: activity.title,
             latitude: geocoded.latitude,
             longitude: geocoded.longitude,
-          },
-        });
+            startTime: activity.startTime,
+            endTime: activity.endTime,
+          });
+          continue;
+        } catch {
+          // Fall back to the matching saved location below.
+        }
+      }
+
+      const saved = locationByTitle.get(activity.title.trim().toLowerCase());
+      if (saved) {
         points.push({
           id: activity.id,
           title: activity.title,
-          latitude: geocoded.latitude,
-          longitude: geocoded.longitude,
+          latitude: saved.latitude,
+          longitude: saved.longitude,
           startTime: activity.startTime,
           endTime: activity.endTime,
         });
-      } catch {
-        res.status(400).json({
-          error: `Could not find "${activity.title}" on the map. Add a more specific address.`,
-        });
-        return;
+        continue;
       }
+
+      res.status(400).json({
+        error: `Could not find "${activity.title}" on the map. Add a more specific address.`,
+      });
+      return;
     }
 
     if (
