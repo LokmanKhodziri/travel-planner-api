@@ -171,6 +171,27 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
       where: { tripId, trip: tripMemberFilter(req.user!.id) },
       orderBy: { startTime: "asc" },
     });
+    const locations = await prisma.location.findMany({
+      where: { tripId },
+      select: { locationTitle: true, latitude: true, longitude: true },
+    });
+    const locationByTitle = new Map(
+      locations.map((location) => [
+        location.locationTitle.trim().toLowerCase(),
+        { latitude: location.latitude, longitude: location.longitude },
+      ]),
+    );
+    const coordsFor = (activity: (typeof activities)[number]) => {
+      if (activity.latitude != null && activity.longitude != null) {
+        return {
+          latitude: activity.latitude,
+          longitude: activity.longitude,
+        };
+      }
+      return (
+        locationByTitle.get(activity.title.trim().toLowerCase()) ?? null
+      );
+    };
     let dayActivities = date
       ? activities.filter(
           (activity) =>
@@ -199,10 +220,8 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
         };
 
         if (
-          fromActivity.latitude == null ||
-          fromActivity.longitude == null ||
-          toActivity.latitude == null ||
-          toActivity.longitude == null
+          !coordsFor(fromActivity) ||
+          !coordsFor(toActivity)
         ) {
           return {
             ...baseSegment,
@@ -213,15 +232,11 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
         }
 
         try {
+          const fromCoords = coordsFor(fromActivity)!;
+          const toCoords = coordsFor(toActivity)!;
           const estimate = await getSmartTravelEstimate(
-            {
-              latitude: fromActivity.latitude,
-              longitude: fromActivity.longitude,
-            },
-            {
-              latitude: toActivity.latitude,
-              longitude: toActivity.longitude,
-            },
+            fromCoords,
+            toCoords,
             preferredMode,
           );
 
