@@ -399,6 +399,7 @@ router.get("/:id/shell", async (req: AuthRequest, res) => {
       },
       include: {
         locations: { orderBy: { order: "asc" } },
+        activities: { orderBy: { startTime: "asc" } },
         dateOptions: { orderBy: { startDate: "asc" } },
         _count: {
           select: { activities: true, expenses: true, suggestions: true },
