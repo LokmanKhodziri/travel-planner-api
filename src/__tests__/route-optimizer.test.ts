@@ -5,7 +5,9 @@ import { test } from "node:test";
 delete process.env.GEOAPIFY_API_KEY;
 delete process.env.GOOGLE_MAPS_API_KEY;
 
-const { optimizeDayRoute } = await import("../services/route-optimizer.js");
+const { optimizeDayRoute, dateKeyInTimeZone } = await import(
+  "../services/route-optimizer.js"
+);
 
 function activity(
   id: string,
@@ -24,6 +26,12 @@ function activity(
     endTime: end,
   };
 }
+
+test("date keys use the trip timezone, not UTC", () => {
+  const late = new Date("2026-12-07T17:30:00.000Z");
+  assert.equal(dateKeyInTimeZone(late, "Asia/Bangkok"), "2026-12-08");
+  assert.equal(dateKeyInTimeZone(late, "UTC"), "2026-12-07");
+});
 
 test("optimizeDayRoute keeps the chosen start and end and shortens the path", async () => {
   const points = [

@@ -26,10 +26,6 @@ const router = Router({ mergeParams: true });
 
 router.use(requireAuth);
 
-function activityDateKey(activity: { startTime: Date }) {
-  return activity.startTime.toISOString().slice(0, 10);
-}
-
 // GET /api/trips/:tripId/activities
 router.get("/", async (req: AuthRequest, res) => {
   try {
@@ -161,12 +157,25 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
     const preferredMode = query.mode ?? "driving";
     const orderParam = query.order ?? "";
 
+    const trip = await prisma.trip.findFirst({
+      where: { id: tripId, ...tripMemberFilter(req.user!.id) },
+      select: { timeZone: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    const timeZone = trip.timeZone ?? "UTC";
+
     const activities = await prisma.itineraryActivity.findMany({
       where: { tripId, trip: tripMemberFilter(req.user!.id) },
       orderBy: { startTime: "asc" },
     });
     let dayActivities = date
-      ? activities.filter((activity) => activityDateKey(activity) === date)
+      ? activities.filter(
+          (activity) =>
+            dateKeyInTimeZone(activity.startTime, timeZone) === date,
+        )
       : activities;
 
     if (orderParam) {
