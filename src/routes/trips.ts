@@ -390,40 +390,60 @@ router.get("/:id/calendar.ics", async (req: AuthRequest, res) => {
 // GET /api/trips/:id/shell – small trip payload for the first paint
 router.get("/:id/shell", async (req: AuthRequest, res) => {
   try {
-    const trip = await prisma.trip.findFirst({
-      where: {
-        id: req.params.id,
-        ...(req.user!.role === "ADMIN"
-          ? {}
-          : tripMemberFilter(req.user!.id, [...READ_ROLES])),
-      },
-      include: {
-        locations: { orderBy: { order: "asc" } },
-        activities: { orderBy: { startTime: "asc" } },
-        dateOptions: { orderBy: { startDate: "asc" } },
-        _count: {
-          select: { activities: true, expenses: true, suggestions: true },
-        },
-        members: {
-          where: { userId: req.user!.id },
+    const tripId = req.params.id as string;
+    const [trip, membership, locations, activities, dateOptions, expenseCount, suggestionCount] =
+      await Promise.all([
+        prisma.trip.findFirst({
+          where: {
+            id: tripId,
+            ...(req.user!.role === "ADMIN"
+              ? {}
+              : tripMemberFilter(req.user!.id, [...READ_ROLES])),
+          },
+        }),
+        prisma.tripMember.findUnique({
+          where: {
+            tripId_userId: { tripId, userId: req.user!.id },
+          },
           select: { role: true },
-        },
-      },
-    });
+        }),
+        prisma.location.findMany({
+          where: { tripId },
+          orderBy: { order: "asc" },
+        }),
+        prisma.itineraryActivity.findMany({
+          where: { tripId },
+          orderBy: { startTime: "asc" },
+        }),
+        prisma.tripDateOption.findMany({
+          where: { tripId },
+          orderBy: { startDate: "asc" },
+        }),
+        prisma.tripExpense.count({ where: { tripId } }),
+        prisma.guestSuggestion.count({ where: { tripId } }),
+      ]);
+
     if (!trip) {
       res.status(404).json({ error: "Trip not found" });
       return;
     }
 
-    const { members, _count, shareToken, ...rest } = trip;
+    const { shareToken, ...rest } = trip;
     const role =
-      req.user!.role === "ADMIN" ? "OWNER" : (members[0]?.role ?? null);
+      req.user!.role === "ADMIN" ? "OWNER" : (membership?.role ?? null);
     res.setHeader("Cache-Control", "no-store");
     res.json({
       ...rest,
       role,
       ...(role === "OWNER" ? { shareToken } : {}),
-      counts: _count,
+      locations,
+      activities,
+      dateOptions,
+      counts: {
+        activities: activities.length,
+        expenses: expenseCount,
+        suggestions: suggestionCount,
+      },
     });
   } catch (e) {
     console.error(e);
