@@ -551,7 +551,10 @@ export async function getTripCoverImage(latitude: number, longitude: number) {
     );
 
     if (!response.ok) {
-      throw new Error(`Geoapify static map failed (${response.status})`);
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      throw new Error(
+        `Geoapify static map failed (${response.status})${detail ? `: ${detail}` : ""}`,
+      );
     }
 
     return {
