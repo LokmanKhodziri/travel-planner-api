@@ -376,7 +376,7 @@ router.get("/settings", async (_req, res) => {
     externalCalls: {
       sinceProcessStartSeconds: Math.round(process.uptime()),
       cacheEntries: getCacheEntryCount(),
-      byHost: getExternalCallCounts(),
+      ...getExternalCallCounts(),
     },
     integrations: {
       googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),
