@@ -541,7 +541,7 @@ export async function getTripCoverImage(latitude: number, longitude: number) {
       center: `lonlat:${longitude},${latitude}`,
       zoom: "12",
       format: "jpeg",
-      marker: `lonlat:${longitude},${latitude};type=circle;color:#2563eb;size:36`,
+      marker: `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`,
       apiKey,
     });
 
