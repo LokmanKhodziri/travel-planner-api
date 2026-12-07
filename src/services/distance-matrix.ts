@@ -5,9 +5,11 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import { googleFallbackAllowed } from "../lib/provider-guard.js";
 import { getGeoapifyTravelEstimate } from "./geoapify.js";
 
 function getGoogleMapsApiKey() {
+  if (!googleFallbackAllowed()) return undefined;
   return process.env.GOOGLE_MAPS_API_KEY ?? process.env.GOOGLE_PLACES_API_KEY;
 }
 

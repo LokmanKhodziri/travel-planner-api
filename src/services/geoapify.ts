@@ -378,7 +378,8 @@ export async function findNearbyActivitiesGeoapify(
     longitude,
     radius,
     categories,
-    limit: 50,
+    // 20 results is 1 Geoapify credit; the UI only shows 12.
+    limit: 20,
     fallbackCategory: "Attraction",
     cacheKey: `activities:${options.extended ? "extended" : "base"}`,
   });
@@ -493,7 +494,8 @@ export function findActivitiesAlongRouteGeoapify(
     coordinates,
     buffer,
     categories: BASE_ACTIVITY_CATEGORIES,
-    limit: 30,
+    // Keep route lookups at 1 credit.
+    limit: 20,
     fallbackCategory: "Attraction",
     cacheKey: "activities",
   });
@@ -529,30 +531,37 @@ export async function reverseGeocodeGeoapify(
 
 export async function getTripCoverImage(latitude: number, longitude: number) {
   const apiKey = getApiKey();
-  const params = new URLSearchParams({
-    style: "osm-bright",
-    width: "900",
-    height: "420",
-    center: `lonlat:${longitude},${latitude}`,
-    zoom: "12",
-    format: "jpeg",
-    marker: `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`,
-    apiKey,
+  const cacheKey = `geoapify:staticmap:${roundCoord(longitude, 4)}:${roundCoord(latitude, 4)}`;
+
+  return cached(cacheKey, CACHE_TTL_MS.tripCover, async () => {
+    const params = new URLSearchParams({
+      style: "osm-bright",
+      width: "900",
+      height: "420",
+      center: `lonlat:${longitude},${latitude}`,
+      zoom: "12",
+      format: "jpeg",
+      marker: `lonlat:${longitude},${latitude};type=circle;color:#2563eb;size:36`,
+      apiKey,
+    });
+
+    const response = await fetchWithTimeout(
+      `${GEOAPIFY_BASE_URL}/v1/staticmap?${params.toString()}`,
+      15_000,
+    );
+
+    if (!response.ok) {
+      const detail = (await response.text().catch(() => "")).slice(0, 300);
+      throw new Error(
+        `Geoapify static map failed (${response.status})${detail ? `: ${detail}` : ""}`,
+      );
+    }
+
+    return {
+      data: Buffer.from(await response.arrayBuffer()).toString("base64"),
+      contentType: response.headers.get("content-type") ?? "image/jpeg",
+    };
   });
-
-  const response = await fetchWithTimeout(
-    `${GEOAPIFY_BASE_URL}/v1/staticmap?${params.toString()}`,
-    15_000,
-  );
-
-  if (!response.ok) {
-    throw new Error(`Geoapify static map failed (${response.status})`);
-  }
-
-  return {
-    buffer: Buffer.from(await response.arrayBuffer()),
-    contentType: response.headers.get("content-type") ?? "image/jpeg",
-  };
 }
 
 export async function geocodeAddressGeoapify(address: string) {

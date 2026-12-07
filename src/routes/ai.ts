@@ -28,6 +28,7 @@ import {
   generateTripClarification,
   generateTripDraft,
   parseBillText,
+  validateDraftForApply,
   BUDGET_TIERS,
   scanBillImage,
 } from "../services/ai-planner.js";
@@ -164,7 +165,7 @@ router.post("/trip-draft", aiLimit, async (req: AuthRequest, res) => {
   if (!body) return;
 
   try {
-    const draft = await generateTripDraft({
+    const result = await generateTripDraft({
       prompt: body.prompt,
       context: body.context,
       destination: body.destination,
@@ -174,7 +175,7 @@ router.post("/trip-draft", aiLimit, async (req: AuthRequest, res) => {
       travelers: body.travelers,
       interests: body.interests,
     });
-    res.json({ draft });
+    res.json(result);
   } catch (e) {
     handleAiError(res, e);
   }
@@ -186,13 +187,22 @@ router.post("/trip-draft/apply", aiLimit, async (req: AuthRequest, res) => {
   if (!body) return;
 
   try {
+    const validation = await validateDraftForApply(body.draft);
+    if (validation.errors.length > 0) {
+      res.status(422).json({
+        error: "The itinerary has unresolved issues. Review the plan before saving.",
+        validation,
+      });
+      return;
+    }
+
     const trip = await createTripFromDraft(
       body.draft,
       req.user!.id,
       body.prompt,
       body.answers?.map((answer) => `${answer.id}: ${answer.answer}`) ?? [],
     );
-    res.status(201).json(trip);
+    res.status(201).json({ ...trip, validation });
   } catch (e) {
     const message = e instanceof Error ? e.message : "";
     if (

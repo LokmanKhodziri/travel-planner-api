@@ -26,10 +26,6 @@ const router = Router({ mergeParams: true });
 
 router.use(requireAuth);
 
-function activityDateKey(activity: { startTime: Date }) {
-  return activity.startTime.toISOString().slice(0, 10);
-}
-
 // GET /api/trips/:tripId/activities
 router.get("/", async (req: AuthRequest, res) => {
   try {
@@ -161,12 +157,46 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
     const preferredMode = query.mode ?? "driving";
     const orderParam = query.order ?? "";
 
+    const trip = await prisma.trip.findFirst({
+      where: { id: tripId, ...tripMemberFilter(req.user!.id) },
+      select: { timeZone: true },
+    });
+    if (!trip) {
+      res.status(404).json({ error: "Trip not found" });
+      return;
+    }
+    const timeZone = trip.timeZone ?? "UTC";
+
     const activities = await prisma.itineraryActivity.findMany({
       where: { tripId, trip: tripMemberFilter(req.user!.id) },
       orderBy: { startTime: "asc" },
     });
+    const locations = await prisma.location.findMany({
+      where: { tripId },
+      select: { locationTitle: true, latitude: true, longitude: true },
+    });
+    const locationByTitle = new Map(
+      locations.map((location) => [
+        location.locationTitle.trim().toLowerCase(),
+        { latitude: location.latitude, longitude: location.longitude },
+      ]),
+    );
+    const coordsFor = (activity: (typeof activities)[number]) => {
+      if (activity.latitude != null && activity.longitude != null) {
+        return {
+          latitude: activity.latitude,
+          longitude: activity.longitude,
+        };
+      }
+      return (
+        locationByTitle.get(activity.title.trim().toLowerCase()) ?? null
+      );
+    };
     let dayActivities = date
-      ? activities.filter((activity) => activityDateKey(activity) === date)
+      ? activities.filter(
+          (activity) =>
+            dateKeyInTimeZone(activity.startTime, timeZone) === date,
+        )
       : activities;
 
     if (orderParam) {
@@ -190,10 +220,8 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
         };
 
         if (
-          fromActivity.latitude == null ||
-          fromActivity.longitude == null ||
-          toActivity.latitude == null ||
-          toActivity.longitude == null
+          !coordsFor(fromActivity) ||
+          !coordsFor(toActivity)
         ) {
           return {
             ...baseSegment,
@@ -204,15 +232,11 @@ router.get("/travel-times", placesLookupLimit, async (req: AuthRequest, res) => 
         }
 
         try {
+          const fromCoords = coordsFor(fromActivity)!;
+          const toCoords = coordsFor(toActivity)!;
           const estimate = await getSmartTravelEstimate(
-            {
-              latitude: fromActivity.latitude,
-              longitude: fromActivity.longitude,
-            },
-            {
-              latitude: toActivity.latitude,
-              longitude: toActivity.longitude,
-            },
+            fromCoords,
+            toCoords,
             preferredMode,
           );
 
@@ -268,6 +292,17 @@ router.post("/optimize-day", async (req: AuthRequest, res) => {
       return;
     }
 
+    const locations = await prisma.location.findMany({
+      where: { tripId },
+      select: { locationTitle: true, latitude: true, longitude: true },
+    });
+    const locationByTitle = new Map(
+      locations.map((location) => [
+        location.locationTitle.trim().toLowerCase(),
+        { latitude: location.latitude, longitude: location.longitude },
+      ]),
+    );
+
     const points: RouteActivity[] = [];
     for (const activity of dayActivities) {
       if (activity.latitude != null && activity.longitude != null) {
@@ -281,35 +316,47 @@ router.post("/optimize-day", async (req: AuthRequest, res) => {
         });
         continue;
       }
-      if (!activity.address) {
-        res.status(400).json({
-          error: `"${activity.title}" needs an address before the route can be optimized.`,
-        });
-        return;
-      }
-      try {
-        const geocoded = await geocodeAddress(activity.address);
-        await prisma.itineraryActivity.update({
-          where: { id: activity.id },
-          data: {
+      if (activity.address) {
+        try {
+          const geocoded = await geocodeAddress(activity.address);
+          await prisma.itineraryActivity.update({
+            where: { id: activity.id },
+            data: {
+              latitude: geocoded.latitude,
+              longitude: geocoded.longitude,
+            },
+          });
+          points.push({
+            id: activity.id,
+            title: activity.title,
             latitude: geocoded.latitude,
             longitude: geocoded.longitude,
-          },
-        });
+            startTime: activity.startTime,
+            endTime: activity.endTime,
+          });
+          continue;
+        } catch {
+          // Fall back to the matching saved location below.
+        }
+      }
+
+      const saved = locationByTitle.get(activity.title.trim().toLowerCase());
+      if (saved) {
         points.push({
           id: activity.id,
           title: activity.title,
-          latitude: geocoded.latitude,
-          longitude: geocoded.longitude,
+          latitude: saved.latitude,
+          longitude: saved.longitude,
           startTime: activity.startTime,
           endTime: activity.endTime,
         });
-      } catch {
-        res.status(400).json({
-          error: `Could not find "${activity.title}" on the map. Add a more specific address.`,
-        });
-        return;
+        continue;
       }
+
+      res.status(400).json({
+        error: `Could not find "${activity.title}" on the map. Add a more specific address.`,
+      });
+      return;
     }
 
     if (

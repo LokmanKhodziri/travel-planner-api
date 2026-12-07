@@ -9,19 +9,31 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { groq } from "@ai-sdk/groq";
 import { prisma } from "../lib/prisma.js";
 import {
+  applyPrayerGuardrails,
+  repairTimelineOverlaps,
+  type PrayerRow,
+} from "../lib/ai-prayer.js";
+import {
+  buildVerifiedPlaceCatalogue,
+  formatPlaceCatalogueForPrompt,
+  groundDraftActivities,
+  linkDraftToCatalogue,
+  normalizePlaceKey,
+  resolveVerifiedPlace,
+} from "../lib/place-catalogue.js";
+import {
+  validateItinerary,
+  type ItineraryValidationReport,
+} from "../lib/itinerary-validator.js";
+import {
   centroid,
   pickModeTimeZone,
   validTimeZone,
 } from "../lib/trip-timezone.js";
+import { getSmartTravelEstimate } from "./distance-matrix.js";
 import { CACHE_TTL_MS, cached } from "../lib/ttl-cache.js";
 import { getPrayerTimings } from "./aladhan.js";
 import { geocodeAddress } from "./geocode.js";
-import {
-  findNearbyActivities,
-  findNearbyHalal,
-  findNearbyMosques,
-  type NearbyPlace,
-} from "./places.js";
 import {
   aiBillScanModelSchema,
   aiBillScanResultSchema,
@@ -34,6 +46,8 @@ import {
   aiItineraryRevisionSchema,
   aiTripClarifyModelSchema,
   aiTripClarifySchema,
+  aiDraftDayModelSchema,
+  aiDraftDaySchema,
   aiTripDraftModelSchema,
   aiTripDraftSchema,
   type AiBillScanResult,
@@ -181,16 +195,34 @@ function modelCandidates() {
       : primary.provider === "groq"
         ? GROQ_FALLBACK_MODELS
         : [];
-  if (fallbacks.length === 0) return [primary];
+  const candidates =
+    fallbacks.length === 0
+      ? [primary]
+      : [primary.modelId, ...fallbacks]
+          .filter((id, index, all) => all.indexOf(id) === index)
+          .map((modelId) => ({
+            provider: primary.provider,
+            modelId,
+            model: createModel(primary.provider, modelId),
+          }));
 
-  const ids = [primary.modelId, ...fallbacks].filter(
-    (id, index, all) => all.indexOf(id) === index,
-  );
-  return ids.map((modelId) => ({
-    provider: primary.provider,
-    modelId,
-    model: createModel(primary.provider, modelId),
-  }));
+  // Groq's free tier caps input + output at 8k tokens per minute. If a full
+  // itinerary cannot fit, try Gemini as a second provider when it is configured.
+  if (
+    primary.provider === "groq" &&
+    (process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim())
+  ) {
+    for (const modelId of GOOGLE_FALLBACK_MODELS.slice(0, 2)) {
+      candidates.push({
+        provider: "google",
+        modelId,
+        model: createModel("google", modelId),
+      });
+    }
+  }
+
+  return candidates;
 }
 
 function isTransientAiError(error: unknown) {
@@ -199,6 +231,13 @@ function isTransientAiError(error: unknown) {
   }
   const message = error instanceof Error ? error.message : "";
   return /abort|timeout|timed out|fetch failed|network|ECONN/i.test(message);
+}
+
+function isTokenLimitError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /max completion tokens|json_validate_failed|failed to generate json|failed to validate json/i.test(
+    message,
+  );
 }
 
 async function generateStructured(input: {
@@ -211,8 +250,10 @@ async function generateStructured(input: {
   const candidates = modelCandidates();
   let lastError: unknown;
   let transient = false;
+  let skipProvider: AiProvider | null = null;
 
   for (const candidate of candidates) {
+    if (skipProvider === candidate.provider) continue;
     try {
       const result = await generateText({
         model: candidate.model,
@@ -220,7 +261,8 @@ async function generateStructured(input: {
         maxOutputTokens: input.maxOutputTokens,
         abortSignal: AbortSignal.timeout(20_000),
         providerOptions:
-          candidate.provider === "google"
+          candidate.provider === "google" &&
+          candidate.modelId.includes("flash-lite")
             ? { google: { thinkingConfig: { thinkingLevel: "minimal" } } }
             : undefined,
         output: Output.object({ schema: input.schema }),
@@ -242,6 +284,11 @@ async function generateStructured(input: {
     } catch (error) {
       lastError = error;
       transient = isTransientAiError(error);
+      if (candidate.provider === "groq" && isTokenLimitError(error)) {
+        // Groq's 8k TPM ceiling will not fit a full itinerary; move on to the
+        // next provider rather than retrying the same token budget.
+        skipProvider = "groq";
+      }
     }
   }
 
@@ -654,6 +701,18 @@ function normalizeDraft(input: {
     throw new Error("The AI did not return any days inside the selected dates.");
   }
 
+  const tripDayCount =
+    Math.round(
+      (new Date(`${draft.endDate}T00:00:00Z`).getTime() -
+        new Date(`${draft.startDate}T00:00:00Z`).getTime()) /
+        86_400_000,
+    ) + 1;
+
+  draft.title = draft.title.replace(
+    /^(\d+)([- ])Days?\b/i,
+    `${tripDayCount}$2Day${tripDayCount === 1 ? "" : "s"}`,
+  );
+
   // When the model chooses the dates, make the trip range match the days it
   // actually planned instead of leaving an empty multi-week window.
   if (!input.startDate || !input.endDate) {
@@ -661,12 +720,33 @@ function normalizeDraft(input: {
     draft.endDate = draft.days[draft.days.length - 1].date;
   }
 
+  const todayKey = new Date().toISOString().slice(0, 10);
+
   draft.dateSuggestions = draft.dateSuggestions
     .map((suggestion) => {
       assertDateRange(suggestion.startDate, suggestion.endDate);
       return suggestion;
     })
+    .filter((suggestion) => {
+      const days =
+        Math.round(
+          (new Date(`${suggestion.endDate}T00:00:00Z`).getTime() -
+            new Date(`${suggestion.startDate}T00:00:00Z`).getTime()) /
+            86_400_000,
+        ) + 1;
+      return suggestion.endDate >= todayKey && days === tripDayCount;
+    })
     .slice(0, 3);
+
+  if (draft.dateSuggestions.length === 0) {
+    draft.dateSuggestions = [
+      {
+        startDate: draft.startDate,
+        endDate: draft.endDate,
+        reason: "Your selected dates.",
+      },
+    ];
+  }
 
   const budgetAndExpenses = normalizeBudgetExpenses({
     budget: draft.budget,
@@ -684,8 +764,8 @@ async function loadPrayerContext(input: {
   destination: string;
   startDate?: string | null;
   endDate?: string | null;
-}) {
-  if (!input.startDate || !input.endDate) return "";
+}): Promise<{ text: string; rows: PrayerRow[] }> {
+  if (!input.startDate || !input.endDate) return { text: "", rows: [] };
   try {
     const geocoded = await geocodeAddress(input.destination);
     const dates: string[] = [];
@@ -716,59 +796,33 @@ async function loadPrayerContext(input: {
     const valid = rows.filter(
       (row): row is NonNullable<typeof row> => Boolean(row),
     );
-    if (valid.length === 0) return "";
+    if (valid.length === 0) return { text: "", rows: [] };
 
-    return [
-      `Prayer times (${valid[0].timings.timezone}):`,
-      ...valid.map(
-        (row) =>
-          `${row.date}: Fajr ${row.timings.timings.Fajr}, Dhuhr ${row.timings.timings.Dhuhr}, Asr ${row.timings.timings.Asr}, Maghrib ${row.timings.timings.Maghrib}, Isha ${row.timings.timings.Isha}`,
-      ),
-    ].join("\n");
+    return {
+      text: [
+        `Prayer times (${valid[0].timings.timezone}):`,
+        ...valid.map(
+          (row) =>
+            `${row.date}: Fajr ${row.timings.timings.Fajr}, Dhuhr ${row.timings.timings.Dhuhr}, Asr ${row.timings.timings.Asr}, Maghrib ${row.timings.timings.Maghrib}, Isha ${row.timings.timings.Isha}`,
+        ),
+      ].join("\n"),
+      rows: valid.map((row) => ({
+        date: row.date,
+        timings: {
+          Fajr: row.timings.timings.Fajr,
+          Dhuhr: row.timings.timings.Dhuhr,
+          Asr: row.timings.timings.Asr,
+          Maghrib: row.timings.timings.Maghrib,
+          Isha: row.timings.timings.Isha,
+        },
+      })),
+    };
   } catch (error) {
     console.error(
       "Prayer context lookup failed:",
       error instanceof Error ? error.message : error,
     );
-    return "";
-  }
-}
-
-async function loadVerifiedPlaces(destination: string) {
-  try {
-    const geocoded = await geocodeAddress(destination);
-    const [activities, halal, mosques] = await Promise.all([
-      findNearbyActivities(geocoded.latitude, geocoded.longitude, 8_000, {
-        limit: 6,
-      }).catch(() => []),
-      findNearbyHalal(geocoded.latitude, geocoded.longitude, 8_000).catch(
-        () => [],
-      ),
-      findNearbyMosques(geocoded.latitude, geocoded.longitude, 8_000).catch(
-        () => [],
-      ),
-    ]);
-
-    const format = (place: NearbyPlace, fallback: string) =>
-      `- ${place.name} (${place.category ?? fallback}${
-        place.rating ? `, ${place.rating.toFixed(1)} stars` : ""
-      }) | ${place.address}`;
-
-    return [
-      ...new Set([
-        ...activities.slice(0, 5).map((place) => format(place, "Activity")),
-        ...halal.slice(0, 2).map((place) => format(place, "Halal food")),
-        ...mosques.slice(0, 1).map((place) => format(place, "Mosque or surau")),
-      ]),
-    ]
-      .slice(0, 8)
-      .join("\n");
-  } catch (error) {
-    console.error(
-      "Verified place lookup failed:",
-      error instanceof Error ? error.message : error,
-    );
-    return "";
+    return { text: "", rows: [] };
   }
 }
 
@@ -1344,9 +1398,117 @@ interface TripDraftInput {
   interests?: string[];
 }
 
+async function fillMissingDays(input: {
+  draft: AiTripDraft;
+  dates: string[];
+  destination: string | null;
+  prompt: string;
+  answers?: { id: string; answer: string }[];
+  verifiedPlaces: string;
+  prayerRows: PrayerRow[];
+}): Promise<AiTripDraft> {
+  const days = [...input.draft.days];
+
+  for (const date of input.dates.slice(0, 5)) {
+    const row = input.prayerRows.find((item) => item.date === date);
+    const prayerText = row
+      ? `Prayer times for ${date}: Fajr ${row.timings.Fajr}, Dhuhr ${row.timings.Dhuhr}, Asr ${row.timings.Asr}, Maghrib ${row.timings.Maghrib}, Isha ${row.timings.Isha}.`
+      : `No exact prayer times are available for ${date}. Use approximate local times and still include prayer breaks.`;
+
+    try {
+      const output = (await generateStructured({
+        schema: aiDraftDayModelSchema,
+        scope: "draft-day",
+        maxOutputTokens: providerFromEnv() === "groq" ? 900 : 1400,
+        system: [
+          "You are completing one day of a Muslim-friendly itinerary.",
+          "Return exactly one day object with the given date.",
+          "Use 2-3 main activities plus prayer and meal stops, at most 4 entries.",
+          "Use only the verified placeIds provided; never invent a place ID or venue.",
+          "Set kind to activity, food, prayer, transport, lodging or other.",
+          "Place prayers at the exact local times. If the date is a Friday, include Jummah around Dhuhr and keep the midday window free.",
+          "Return only the structured day.",
+        ].join(" "),
+        prompt: [
+          `Trip: ${input.draft.title}`,
+          `Destination: ${input.destination ?? input.draft.destinationCity ?? "unknown"}`,
+          `Original request: ${input.prompt}`,
+          input.answers?.length
+            ? `Clarifications: ${input.answers
+                .map((answer) => `${answer.id}: ${answer.answer}`)
+                .join("; ")}`
+            : "",
+          `Complete exactly ${date}. Do not return other dates.`,
+          prayerText,
+          input.verifiedPlaces
+            ? `Verified places (use these placeIds):\n${input.verifiedPlaces}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      })) as z.infer<typeof aiDraftDayModelSchema>;
+
+      const kind = output.activities.map((activity) => {
+        const value = activity.kind.trim().toLowerCase();
+        return [
+          "activity",
+          "food",
+          "prayer",
+          "transport",
+          "lodging",
+          "other",
+        ].includes(value)
+          ? value
+          : "activity";
+      });
+
+      const day = aiDraftDaySchema.parse({
+        date,
+        activities: output.activities.map((activity, index) => ({
+          title: activity.title,
+          description: activity.description.trim() || null,
+          address: activity.address.trim() || null,
+          startTime: activity.startTime,
+          endTime: activity.endTime,
+          placeId: activity.placeId.trim() || null,
+          kind: kind[index],
+        })),
+      });
+
+      const existing = days.findIndex((item) => item.date === date);
+      if (existing >= 0) days[existing] = day;
+      else days.push(day);
+    } catch (error) {
+      console.error(
+        `AI failed to complete ${date}:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  return {
+    ...input.draft,
+    days: days.sort((left, right) => left.date.localeCompare(right.date)),
+  };
+}
+
+function datesBetween(startDate: string, endDate: string) {
+  const dates: string[] = [];
+  const cursor = new Date(`${startDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  if (Number.isNaN(cursor.getTime()) || Number.isNaN(end.getTime())) {
+    return dates;
+  }
+  while (cursor <= end && dates.length < 21) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  return dates;
+}
+
 export async function generateTripDraft(
   input: TripDraftInput,
-): Promise<AiTripDraft> {
+): Promise<{ draft: AiTripDraft; validation: ItineraryValidationReport }> {
   return cached(aiCacheKey("draft", input), CACHE_TTL_MS.aiDraft, () =>
     generateTripDraftUncached(input),
   );
@@ -1354,22 +1516,25 @@ export async function generateTripDraft(
 
 async function generateTripDraftUncached(
   input: TripDraftInput,
-): Promise<AiTripDraft> {
+): Promise<{ draft: AiTripDraft; validation: ItineraryValidationReport }> {
   if (!aiConfigured()) {
     throw new Error("AI_NOT_CONFIGURED");
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const verifiedPlaces = input.destination
-    ? await loadVerifiedPlaces(input.destination)
-    : "";
-  const prayerContext = input.destination
-    ? await loadPrayerContext({
-        destination: input.destination,
-        startDate: input.startDate,
-        endDate: input.endDate,
-      })
-    : "";
+  const catalogue = input.destination
+    ? await buildVerifiedPlaceCatalogue({ destination: input.destination })
+    : { center: null, places: [], byPlaceId: new Map() };
+  const verifiedPlaces = formatPlaceCatalogueForPrompt(catalogue.places);
+  const prayer =
+    input.destination
+      ? await loadPrayerContext({
+          destination: input.destination,
+          startDate: input.startDate,
+          endDate: input.endDate,
+        })
+      : { text: "", rows: [] };
+  const prayerContext = prayer.text;
 
   const dateInstruction =
     input.startDate && input.endDate
@@ -1383,8 +1548,12 @@ async function generateTripDraftUncached(
     system: [
       "You are Musafir-Go's Muslim-friendly travel planner.",
       "Create realistic, well-paced itineraries that respect prayer times, halal food, local travel time and downtime.",
-      "Use 3-4 main activities per day plus prayer and meal stops; keep each day to at most 6 entries. Group nearby places to avoid backtracking.",
+      "Use 2-3 main activities per day plus prayer and meal stops; keep each day to at most 4 entries. Group nearby places to avoid backtracking.",
       "Include meals at sensible times and a short break around Dhuhr, Asr and Maghrib. On Fridays keep the midday window free for Jummah.",
+      "If any trip date is a Friday, always include Jummah at a mosque around Dhuhr. Never say Jummah is not applicable when the trip includes a Friday.",
+      "Place every prayer stop at the exact prayer time provided. Do not put Asr or Maghrib hours away from those times.",
+      "Use the nearest practical airport to the origin. Do not route through a distant city such as Bangkok unless the traveler asks for it.",
+      "Only name a halal venue when it is in the verified list or clearly known; otherwise say to confirm halal status.",
       "Never schedule activities between 22:30 and 06:30 local time unless the traveler explicitly asks for a sunrise, Fajr or night experience.",
       "Plan every date from the start date to the end date inclusive, one day object per date.",
       "Use 24-hour times (HH:MM) and ISO dates (YYYY-MM-DD). Times are local to the destination.",
@@ -1393,7 +1562,8 @@ async function generateTripDraftUncached(
       "Include halal food for meals and name halal restaurants or halal areas when known.",
       "If a plan is pasted from another AI, keep its structure and fill the gaps instead of starting over.",
       "Do not invent precise coordinates. Use real venue or district names and addresses when known.",
-      "When a list of verified places is provided, prefer those real places and use their exact names and addresses instead of inventing venues.",
+      "When a list of verified places is provided, choose attraction, food and mosque stops only from that list. Copy the exact placeId from the brackets, and copy the name and address exactly. If a stop is not in the list, set placeId to an empty string and use kind=\"other\"; never invent a placeId.",
+      "Set kind to activity, food, prayer, transport, lodging or other.",
       "When exact prayer times are provided, place prayer breaks at those times and do not schedule activities across them.",
       "Return short prayerNotes and halalNotes explaining how the plan handles prayers and halal food.",
       "Keep descriptions concise and practical. Return only the structured itinerary requested.",
@@ -1408,7 +1578,7 @@ async function generateTripDraftUncached(
         : "",
       input.destination ? `Destination from the brief: ${input.destination}.` : "",
       verifiedPlaces
-        ? `Verified places near the destination (prefer these real places when they fit; use their exact names and addresses):\n${verifiedPlaces}`
+        ? `Verified places near the destination. Use these exact placeIds for attractions, food and mosques; do not invent venues or IDs:\n${verifiedPlaces}`
         : "",
       prayerContext
         ? `${prayerContext}\nUse these exact prayer times and do not schedule activities across them.`
@@ -1437,11 +1607,25 @@ async function generateTripDraftUncached(
     halalNotes: raw.halalNotes.trim() || null,
     days: raw.days.map((day) => ({
       ...day,
-      activities: day.activities.map((activity) => ({
-        ...activity,
-        description: activity.description.trim() || null,
-        address: activity.address.trim() || null,
-      })),
+      activities: day.activities.map((activity) => {
+        const kind = activity.kind.trim().toLowerCase();
+        return {
+          ...activity,
+          description: activity.description.trim() || null,
+          address: activity.address.trim() || null,
+          placeId: activity.placeId.trim() || null,
+          kind: [
+            "activity",
+            "food",
+            "prayer",
+            "transport",
+            "lodging",
+            "other",
+          ].includes(kind)
+            ? kind
+            : "activity",
+        };
+      }),
     })),
   };
 
@@ -1451,7 +1635,131 @@ async function generateTripDraftUncached(
     endDate: input.endDate,
   });
 
-  return itinerary;
+  let places = catalogue.places;
+  let prayerRows = prayer.rows;
+  let centre = catalogue.center;
+
+  // Legacy clients may leave the destination field empty. Ground the
+  // post-processing with the model's destination rather than returning an
+  // entirely unverified plan.
+  if (
+    (places.length === 0 || prayerRows.length === 0) &&
+    itinerary.destinationCity
+  ) {
+    if (places.length === 0) {
+      const fallback = await buildVerifiedPlaceCatalogue({
+        destination: itinerary.destinationCity,
+      });
+      places = fallback.places;
+      centre = fallback.center;
+    }
+    if (prayerRows.length === 0) {
+      const fallback = await loadPrayerContext({
+        destination: itinerary.destinationCity,
+        startDate: itinerary.startDate,
+        endDate: itinerary.endDate,
+      });
+      prayerRows = fallback.rows;
+    }
+  }
+
+  let destinationZone = centre
+    ? timeZoneForCoords(centre.latitude, centre.longitude)
+    : null;
+  const zoneSource = input.destination ?? itinerary.destinationCity;
+  if (!destinationZone && zoneSource) {
+    try {
+      const geocoded = await geocodeAddress(zoneSource);
+      destinationZone = timeZoneForCoords(
+        geocoded.latitude,
+        geocoded.longitude,
+      );
+    } catch {
+      // Keep the model timezone when the destination cannot be geocoded.
+    }
+  }
+  if (destinationZone) {
+    itinerary.timeZone = destinationZone;
+  }
+
+  const expectedDates = datesBetween(itinerary.startDate, itinerary.endDate);
+  const missingDates = expectedDates.filter(
+    (date) => !itinerary.days.some((day) => day.date === date),
+  );
+  if (missingDates.length > 0) {
+    const completed = await fillMissingDays({
+      draft: itinerary,
+      dates: missingDates,
+      destination: input.destination ?? itinerary.destinationCity ?? null,
+      prompt: input.prompt,
+      answers: input.answers,
+      verifiedPlaces: formatPlaceCatalogueForPrompt(places),
+      prayerRows,
+    });
+    itinerary.days = completed.days;
+  }
+
+  const guarded = groundDraftActivities(
+    linkDraftToCatalogue(
+      repairTimelineOverlaps(
+        aiTripDraftSchema.parse(applyPrayerGuardrails(itinerary, prayerRows)),
+        prayerRows,
+      ),
+      places,
+    ),
+    places,
+  );
+
+  const validation = await validateItinerary({
+    draft: guarded,
+    places,
+    prayerRows,
+    travel: travelBetweenVerifiedPlaces,
+  });
+
+  return { draft: guarded, validation };
+}
+
+async function travelBetweenVerifiedPlaces(
+  from: { location: { lat: number; lng: number } },
+  to: { location: { lat: number; lng: number } },
+) {
+  try {
+    const estimate = await getSmartTravelEstimate(
+      { latitude: from.location.lat, longitude: from.location.lng },
+      { latitude: to.location.lat, longitude: to.location.lng },
+      "driving",
+    );
+    return {
+      durationSeconds: estimate.durationSeconds,
+      distanceMeters: estimate.distanceMeters,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Re-run the deterministic checks before a draft is saved. */
+export async function validateDraftForApply(draft: AiTripDraft) {
+  const catalogue = draft.destinationCity
+    ? await buildVerifiedPlaceCatalogue({
+        destination: draft.destinationCity,
+      })
+    : { center: null, places: [], byPlaceId: new Map() };
+  const prayer = draft.destinationCity
+    ? await loadPrayerContext({
+        destination: draft.destinationCity,
+        startDate: draft.startDate,
+        endDate: draft.endDate,
+      })
+    : { text: "", rows: [] };
+
+  return validateItinerary({
+    draft,
+    places: catalogue.places,
+    prayerRows: prayer.rows,
+    travel: travelBetweenVerifiedPlaces,
+  });
 }
 
 export async function estimateDraftBudget(input: {
@@ -1490,33 +1798,74 @@ export async function createTripFromDraft(
   const startDate = new Date(`${normalized.startDate}T00:00:00.000Z`);
   const endDate = new Date(`${normalized.endDate}T00:00:00.000Z`);
 
-  const places = new Map<string, { title: string; address: string }>();
-  for (const day of normalized.days) {
-    for (const activity of day.activities) {
-      const address = activity.address?.trim();
-      if (!address) continue;
-      if (!places.has(address)) {
-        places.set(address, { title: activity.title, address });
-      }
+  const catalogue = normalized.destinationCity
+    ? await buildVerifiedPlaceCatalogue({
+        destination: normalized.destinationCity,
+      })
+    : { center: null, places: [], byPlaceId: new Map() };
+
+  const geocodeCache = new Map<
+    string,
+    { latitude: number; longitude: number } | null
+  >();
+  async function geocodeOnce(address: string) {
+    const key = address.trim().toLowerCase();
+    if (geocodeCache.has(key)) return geocodeCache.get(key) ?? null;
+    try {
+      const point = await geocodeAddress(address);
+      geocodeCache.set(key, point);
+      return point;
+    } catch {
+      geocodeCache.set(key, null);
+      return null;
     }
   }
 
-  const locations = (
-    await Promise.all(
-      [...places.values()].slice(0, 12).map(async (place) => {
-        try {
-          const geocoded = await geocodeAddress(place.address);
-          return {
-            locationTitle: place.title,
-            latitude: geocoded.latitude,
-            longitude: geocoded.longitude,
-          };
-        } catch {
-          return null;
-        }
-      }),
-    )
-  ).filter((place): place is NonNullable<typeof place> => Boolean(place));
+  const resolved = normalized.days.flatMap((day) =>
+    day.activities.map((activity) => {
+      const verified = resolveVerifiedPlace(catalogue.places, {
+        placeId: activity.placeId,
+        title: activity.title,
+        address: activity.address,
+      });
+      return {
+        day,
+        activity,
+        verified,
+        address: verified?.address ?? activity.address ?? null,
+        latitude: verified?.location.lat ?? null,
+        longitude: verified?.location.lng ?? null,
+      };
+    }),
+  );
+
+  for (const item of resolved) {
+    if (item.latitude != null || !item.address) continue;
+    const point = await geocodeOnce(item.address);
+    if (point) {
+      item.latitude = point.latitude;
+      item.longitude = point.longitude;
+    }
+  }
+
+  const locationMap = new Map<
+    string,
+    { locationTitle: string; latitude: number; longitude: number }
+  >();
+  for (const item of resolved) {
+    if (item.latitude == null || item.longitude == null) continue;
+    const key =
+      item.verified?.placeId ??
+      normalizePlaceKey(item.address) ??
+      `${item.latitude},${item.longitude}`;
+    if (!key || locationMap.has(key)) continue;
+    locationMap.set(key, {
+      locationTitle: item.activity.title,
+      latitude: item.latitude,
+      longitude: item.longitude,
+    });
+  }
+  const locations = [...locationMap.values()].slice(0, 24);
 
   // A single badly geocoded stop must not decide the whole trip's clock.
   // Most stops agreeing on a zone is a much stronger signal than the first
@@ -1553,18 +1902,16 @@ export async function createTripFromDraft(
     .map((item) => item.location);
   const destinationPoint = centroid(inliers.length > 0 ? inliers : locations);
 
-  const activities = normalized.days.flatMap((day) =>
-    day.activities.map((activity) => ({
-      title: activity.title,
-      description: activity.description ?? null,
-      address: activity.address ?? null,
-      latitude: null,
-      longitude: null,
-      startTime: at(day.date, activity.startTime, resolvedTimeZone),
-      endTime: at(day.date, activity.endTime, resolvedTimeZone),
-      order: 0,
-    })),
-  ).map((activity, order) => ({ ...activity, order }));
+  const activities = resolved.map((item, order) => ({
+    title: item.activity.title,
+    description: item.activity.description ?? null,
+    address: item.address,
+    latitude: item.latitude,
+    longitude: item.longitude,
+    startTime: at(item.day.date, item.activity.startTime, resolvedTimeZone),
+    endTime: at(item.day.date, item.activity.endTime, resolvedTimeZone),
+    order,
+  }));
 
   const trip = await prisma.trip.create({
     data: {

@@ -2,6 +2,16 @@ const FRONTEND_URL = process.env.FRONTEND_URL ?? "http://localhost:3000";
 const RESEND_API_KEY = process.env.RESEND_API_KEY?.trim();
 const EMAIL_FROM =
   process.env.EMAIL_FROM?.trim() ?? "Musafir-Go <onboarding@resend.dev>";
+const EMAIL_REPLY_TO =
+  process.env.EMAIL_REPLY_TO?.trim() ?? "support@musafirgo.app";
+
+if (!RESEND_API_KEY) {
+  console.warn("Email delivery disabled: set RESEND_API_KEY");
+} else if (EMAIL_FROM.includes("resend.dev")) {
+  console.warn(
+    "EMAIL_FROM is using the Resend sandbox sender; set a verified domain sender before launch.",
+  );
+}
 
 export function frontendUrl(path: string): string {
   return `${FRONTEND_URL.replace(/\/$/, "")}${path}`;
@@ -39,7 +49,14 @@ async function deliver({ to, subject, text, html }: EmailMessage) {
         Authorization: `Bearer ${RESEND_API_KEY}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ from: EMAIL_FROM, to, subject, text, html }),
+      body: JSON.stringify({
+        from: EMAIL_FROM,
+        to,
+        subject,
+        text,
+        html,
+        reply_to: EMAIL_REPLY_TO,
+      }),
     });
 
     if (!response.ok) {

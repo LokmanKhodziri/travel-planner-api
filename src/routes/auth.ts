@@ -126,8 +126,12 @@ async function issueEmailVerification(user: {
     },
   });
 
-  await sendVerificationEmail({ to: user.email, name: user.name, url });
-  return url;
+  const delivered = await sendVerificationEmail({
+    to: user.email,
+    name: user.name,
+    url,
+  });
+  return { url, delivered };
 }
 
 function oauthRedirectUrl(session?: AuthSession): string {
@@ -175,13 +179,15 @@ router.post("/signup", authAttemptLimit, async (req: Request, res: Response) => 
     });
 
     let devVerificationUrl: string | undefined;
+    let verificationSent = false;
     try {
-      const url = await issueEmailVerification({
+      const result = await issueEmailVerification({
         id: user.id,
         email: user.email,
         name: user.name,
       });
-      if (isDevelopment()) devVerificationUrl = url;
+      verificationSent = result.delivered;
+      if (isDevelopment()) devVerificationUrl = result.url;
     } catch (emailError) {
       console.error("Failed to send verification email:", emailError);
     }
@@ -195,7 +201,7 @@ router.post("/signup", authAttemptLimit, async (req: Request, res: Response) => 
     });
     res.status(201).json({
       ...authResponse(session, { ...user, username }),
-      emailVerificationSent: true,
+      emailVerificationSent: verificationSent,
       emailDeliveryConfigured: emailConfigured,
       ...(devVerificationUrl ? { devVerificationUrl } : {}),
     });
@@ -462,16 +468,16 @@ router.post(
         return;
       }
 
-      const url = await issueEmailVerification({
+      const result = await issueEmailVerification({
         id: user.id,
         email: user.email,
         name: user.name,
       });
 
       res.json({
-        sent: true,
+        sent: result.delivered,
         deliveryConfigured: emailConfigured,
-        ...(isDevelopment() ? { devVerificationUrl: url } : {}),
+        ...(isDevelopment() ? { devVerificationUrl: result.url } : {}),
       });
     } catch (e) {
       console.error(e);

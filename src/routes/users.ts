@@ -66,6 +66,7 @@ const followerTripDetailSelect = {
   endDate: true,
   isDraft: true,
   destinationCity: true,
+  timeZone: true,
   locations: {
     orderBy: { order: "asc" },
     select: {

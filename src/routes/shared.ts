@@ -41,6 +41,7 @@ router.get("/trips/:token", sharedTripLimit, async (req, res) => {
         endDate: true,
         isDraft: true,
         destinationCity: true,
+        timeZone: true,
         locations: {
           orderBy: { order: "asc" },
           select: {
