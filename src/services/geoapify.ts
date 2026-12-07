@@ -546,7 +546,7 @@ export async function getTripCoverImage(latitude: number, longitude: number) {
     });
 
     const response = await fetchWithTimeout(
-      `${GEOAPIFY_BASE_URL}/v1/staticmap?${params.toString()}`,
+      `https://maps.geoapify.com/v1/staticmap?${params.toString()}`,
       15_000,
     );
 

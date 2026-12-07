@@ -1,6 +1,7 @@
+import tzlookup from "tz-lookup";
 import { prisma } from "./prisma.js";
 import { geocodeAddress } from "../services/geocode.js";
-import { medianPoint } from "./trip-timezone.js";
+import { medianPoint, validTimeZone } from "./trip-timezone.js";
 import { READ_ROLES, tripMemberFilter } from "./trip-access.js";
 
 export interface TripCoordinates {
@@ -70,12 +71,22 @@ export async function syncTripDestinationFromLocation(
   const trip = await prisma.trip.findUnique({ where: { id: tripId } });
   if (!trip || trip.destinationLat != null) return;
 
+  let timeZone: string | null = null;
+  if (!trip.timeZone) {
+    try {
+      timeZone = validTimeZone(tzlookup(latitude, longitude));
+    } catch {
+      timeZone = null;
+    }
+  }
+
   await prisma.trip.update({
     where: { id: tripId },
     data: {
       destinationCity: locationTitle,
       destinationLat: latitude,
       destinationLng: longitude,
+      ...(timeZone ? { timeZone } : {}),
     },
   });
 }

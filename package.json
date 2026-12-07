@@ -17,6 +17,7 @@
     "db:migrate:status": "prisma migrate status",
     "db:seed:demo": "tsx scripts/seed-demo-trips.ts",
     "db:seed:e2e-admin": "tsx scripts/seed-e2e-admin.ts",
+    "db:backfill:timezones": "tsx scripts/backfill-trip-timezones.ts",
     "db:studio": "prisma studio",
     "test": "node --import tsx --test src/__tests__/*.test.ts"
   },
