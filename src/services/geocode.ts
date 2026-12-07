@@ -4,12 +4,15 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import { googleFallbackAllowed } from "../lib/provider-guard.js";
 import {
   geocodeAddressGeoapify,
   reverseGeocodeGeoapify,
 } from "./geoapify.js";
 
-const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY;
+const GOOGLE_MAPS_API_KEY = googleFallbackAllowed()
+  ? process.env.GOOGLE_MAPS_API_KEY
+  : undefined;
 
 interface AddressComponent {
   long_name: string;

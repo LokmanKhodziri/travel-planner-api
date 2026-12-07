@@ -4,6 +4,7 @@ import {
   fetchWithTimeout,
   roundCoord,
 } from "../lib/ttl-cache.js";
+import { googleFallbackAllowed } from "../lib/provider-guard.js";
 import {
   findNearbyActivitiesGeoapify,
   findNearbyHalalGeoapify,
@@ -21,6 +22,7 @@ function usesGeoapify() {
 }
 
 function getGooglePlacesApiKey() {
+  if (!googleFallbackAllowed()) return undefined;
   return process.env.GOOGLE_PLACES_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY;
 }
 

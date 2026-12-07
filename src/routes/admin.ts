@@ -8,6 +8,7 @@ import {
 } from "../middleware/auth.js";
 import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
 import { getCacheEntryCount, getExternalCallCounts } from "../lib/ttl-cache.js";
+import { googleFallbackAllowed } from "../lib/provider-guard.js";
 import { prisma } from "../lib/prisma.js";
 import { paginate, toPagination } from "../lib/pagination.js";
 import {
@@ -381,6 +382,7 @@ router.get("/settings", async (_req, res) => {
       googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),
       googlePlacesConfigured: Boolean(process.env.GOOGLE_PLACES_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY),
       geoapifyConfigured: Boolean(process.env.GEOAPIFY_API_KEY),
+      googleFallbackAllowed: googleFallbackAllowed(),
       placesProvider: getPlacesProvider(),
       aladhanBase: process.env.ALADHAN_API_BASE ?? "https://api.aladhan.com/v1",
     },
