@@ -14,7 +14,7 @@ router.get("/", tripCoverLimit, async (req, res) => {
   if (!query) return;
 
   try {
-    const { buffer, contentType } = await getTripCoverImage(
+    const { data, contentType } = await getTripCoverImage(
       query.latitude,
       query.longitude,
     );
@@ -23,7 +23,7 @@ router.get("/", tripCoverLimit, async (req, res) => {
       "Cache-Control",
       "public, max-age=86400, stale-while-revalidate=604800",
     );
-    res.send(buffer);
+    res.send(Buffer.from(data, "base64"));
   } catch (e) {
     console.error(e);
     res

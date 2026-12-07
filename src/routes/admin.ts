@@ -7,6 +7,7 @@ import {
   type AuthRequest,
 } from "../middleware/auth.js";
 import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
+import { getCacheEntryCount, getExternalCallCounts } from "../lib/ttl-cache.js";
 import { prisma } from "../lib/prisma.js";
 import { paginate, toPagination } from "../lib/pagination.js";
 import {
@@ -370,6 +371,11 @@ router.get("/settings", async (_req, res) => {
     oauth: {
       googleConfigured: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       facebookConfigured: Boolean(process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET),
+    },
+    externalCalls: {
+      sinceProcessStartSeconds: Math.round(process.uptime()),
+      cacheEntries: getCacheEntryCount(),
+      byHost: getExternalCallCounts(),
     },
     integrations: {
       googleMapsConfigured: Boolean(process.env.GOOGLE_MAPS_API_KEY),

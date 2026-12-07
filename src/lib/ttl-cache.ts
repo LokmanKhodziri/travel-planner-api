@@ -8,6 +8,7 @@ const inflight = new Map<string, Promise<unknown>>();
 export const CACHE_TTL_MS = {
   places: 12 * 60 * 60 * 1000,
   placeDetails: 12 * 60 * 60 * 1000,
+  tripCover: 24 * 60 * 60 * 1000,
   prayer: 24 * 60 * 60 * 1000,
   travel: 3 * 60 * 60 * 1000,
   autocomplete: 15 * 60 * 1000,
@@ -33,6 +34,10 @@ class TtlLruCache {
   private store = new Map<string, Entry>();
 
   constructor(private readonly maxSize = DEFAULT_MAX_SIZE) {}
+
+  get size() {
+    return this.store.size;
+  }
 
   get<T>(key: string): CacheHit<T> {
     const entry = this.store.get(key);
@@ -88,11 +93,34 @@ export async function cached<T>(
 
 export const EXTERNAL_FETCH_TIMEOUT_MS = 12_000;
 
+const externalCallCounts = new Map<string, number>();
+
+/** In-memory external request counts since process start (per instance). */
+export function getExternalCallCounts(): Record<string, number> {
+  return Object.fromEntries(
+    [...externalCallCounts.entries()].sort((left, right) => right[1] - left[1]),
+  );
+}
+
+export function getCacheEntryCount() {
+  return cache.size;
+}
+
+function recordExternalCall(url: string) {
+  try {
+    const host = new URL(url).host;
+    externalCallCounts.set(host, (externalCallCounts.get(host) ?? 0) + 1);
+  } catch {
+    // Ignore malformed URLs; the fetch will fail on its own.
+  }
+}
+
 export async function fetchWithTimeout(
   url: string,
   timeoutMs = EXTERNAL_FETCH_TIMEOUT_MS,
   init: RequestInit = {},
 ): Promise<Response> {
+  recordExternalCall(url);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
