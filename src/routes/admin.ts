@@ -374,20 +374,26 @@ router.get("/provider-check", async (req, res) => {
     format: "jpeg",
     apiKey,
   };
-  const variants: Array<{ name: string; marker?: string }> = [
-    { name: "no-marker" },
-    { name: "circle", marker: `lonlat:${longitude},${latitude};type:circle` },
-    {
-      name: "circle-color-size",
-      marker: `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`,
-    },
-    { name: "material", marker: `lonlat:${longitude},${latitude};type:material` },
+  const variants: Array<{
+    name: string;
+    width: string;
+    height: string;
+  }> = [
+    { name: "300x150", width: "300", height: "150" },
+    { name: "600x400", width: "600", height: "400" },
+    { name: "800x400", width: "800", height: "400" },
+    { name: "900x420", width: "900", height: "420" },
   ];
+  const marker = `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`;
 
   const results = [];
   for (const variant of variants) {
-    const params = new URLSearchParams(base);
-    if (variant.marker) params.set("marker", variant.marker);
+    const params = new URLSearchParams({
+      ...base,
+      width: variant.width,
+      height: variant.height,
+      marker,
+    });
     const started = Date.now();
     try {
       const response = await fetchWithTimeout(
