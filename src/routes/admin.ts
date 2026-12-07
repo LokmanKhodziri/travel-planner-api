@@ -386,7 +386,18 @@ router.get("/provider-check", async (req, res) => {
   ];
   const marker = `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`;
 
-  const results = [];
+  const results: Array<Record<string, unknown>> = [];
+  try {
+    const cover = await getTripCoverImage(latitude, longitude);
+    results.push({
+      name: "real",
+      ok: true,
+      contentType: cover.contentType,
+      bytes: Buffer.from(cover.data, "base64").length,
+    });
+  } catch (e) {
+    results.push({ name: "real", ok: false, error: (e as Error).message });
+  }
   for (const variant of variants) {
     const params = new URLSearchParams({
       ...base,
