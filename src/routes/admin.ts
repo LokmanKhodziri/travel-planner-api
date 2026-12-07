@@ -19,6 +19,7 @@ import {
 } from "../lib/validation.js";
 import { findNearbyHalal, findNearbyMosques, getPlacesProvider, type NearbyPlace } from "../services/places.js";
 import { getTripCoverImage } from "../services/geoapify.js";
+import { fetchWithTimeout } from "../lib/ttl-cache.js";
 
 const router = Router();
 
@@ -358,23 +359,62 @@ router.patch("/reports/:reportId", async (req: AuthRequest, res) => {
 router.get("/provider-check", async (req, res) => {
   const latitude = Number(req.query.latitude ?? 13.7563);
   const longitude = Number(req.query.longitude ?? 100.5018);
-  try {
-    const cover = await getTripCoverImage(latitude, longitude);
-    res.json({
-      ok: true,
-      latitude,
-      longitude,
-      bytes: Buffer.from(cover.data, "base64").length,
-      contentType: cover.contentType,
-    });
-  } catch (e) {
-    res.json({
-      ok: false,
-      latitude,
-      longitude,
-      error: (e as Error).message,
-    });
+  const apiKey = process.env.GEOAPIFY_API_KEY;
+  if (!apiKey) {
+    res.json({ ok: false, error: "GEOAPIFY_API_KEY is not configured" });
+    return;
   }
+
+  const base = {
+    style: "osm-bright",
+    width: "300",
+    height: "150",
+    center: `lonlat:${longitude},${latitude}`,
+    zoom: "12",
+    format: "jpeg",
+    apiKey,
+  };
+  const variants: Array<{ name: string; marker?: string }> = [
+    { name: "no-marker" },
+    { name: "circle", marker: `lonlat:${longitude},${latitude};type:circle` },
+    {
+      name: "circle-color-size",
+      marker: `lonlat:${longitude},${latitude};type:circle;color:#2563eb;size:36`,
+    },
+    { name: "material", marker: `lonlat:${longitude},${latitude};type:material` },
+  ];
+
+  const results = [];
+  for (const variant of variants) {
+    const params = new URLSearchParams(base);
+    if (variant.marker) params.set("marker", variant.marker);
+    const started = Date.now();
+    try {
+      const response = await fetchWithTimeout(
+        `https://api.geoapify.com/v1/staticmap?${params.toString()}`,
+        12_000,
+      );
+      const body = response.ok
+        ? ""
+        : (await response.text().catch(() => "")).slice(0, 300);
+      results.push({
+        name: variant.name,
+        status: response.status,
+        contentType: response.headers.get("content-type"),
+        ms: Date.now() - started,
+        error: body || undefined,
+      });
+    } catch (e) {
+      results.push({
+        name: variant.name,
+        status: 0,
+        ms: Date.now() - started,
+        error: (e as Error).message,
+      });
+    }
+  }
+
+  res.json({ latitude, longitude, results });
 });
 
 router.get("/settings", async (_req, res) => {
