@@ -18,6 +18,7 @@ import {
   updateReportSchema,
 } from "../lib/validation.js";
 import { findNearbyHalal, findNearbyMosques, getPlacesProvider, type NearbyPlace } from "../services/places.js";
+import { getTripCoverImage } from "../services/geoapify.js";
 
 const router = Router();
 
@@ -351,6 +352,28 @@ router.patch("/reports/:reportId", async (req: AuthRequest, res) => {
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: "Failed to update report" });
+  }
+});
+
+router.get("/provider-check", async (req, res) => {
+  const latitude = Number(req.query.latitude ?? 13.7563);
+  const longitude = Number(req.query.longitude ?? 100.5018);
+  try {
+    const cover = await getTripCoverImage(latitude, longitude);
+    res.json({
+      ok: true,
+      latitude,
+      longitude,
+      bytes: Buffer.from(cover.data, "base64").length,
+      contentType: cover.contentType,
+    });
+  } catch (e) {
+    res.json({
+      ok: false,
+      latitude,
+      longitude,
+      error: (e as Error).message,
+    });
   }
 });
 
