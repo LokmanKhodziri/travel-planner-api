@@ -428,6 +428,16 @@ export const aiBillScanModelSchema = z.object({
   confidence: z.enum(["high", "medium", "low"]),
 });
 
+export const aiHalalLabelModelSchema = z.object({
+  isIngredientLabel: z.boolean(),
+  productName: z.string(),
+  ingredientsText: z.string(),
+  ingredientsTextEnglish: z.string(),
+  textQuality: z.enum(["good", "partial", "unreadable"]),
+  halalLogoDetected: z.boolean(),
+  halalLogoDetail: z.string(),
+});
+
 export type AiTripDraft = z.infer<typeof aiTripDraftSchema>;
 export type AiTripClarify = z.infer<typeof aiTripClarifySchema>;
 export type AiDraftActivity = z.infer<typeof aiDraftActivitySchema>;

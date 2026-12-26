@@ -83,10 +83,13 @@ app.use(
   }),
 );
 app.use(cookieParser());
-const billScanRaw = express.raw({ type: "image/*", limit: "8mb" });
+const aiImageRaw = express.raw({ type: "image/*", limit: "8mb" });
 app.use((req, res, next) => {
-  if (/^\/api\/ai\/trips\/[^/]+\/expenses\/scan\/?$/.test(req.path)) {
-    billScanRaw(req, res, next);
+  if (
+    /^\/api\/ai\/trips\/[^/]+\/expenses\/scan\/?$/.test(req.path) ||
+    /^\/api\/ai\/halal\/scan\/?$/.test(req.path)
+  ) {
+    aiImageRaw(req, res, next);
     return;
   }
   next();
