@@ -3,6 +3,7 @@ import { APICallError } from "ai";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { aiLimit } from "../middleware/rate-limit.js";
 import { getTripForRole, EDIT_ROLES } from "../lib/trip-access.js";
+import { detectSupportedImageType } from "../lib/image-signature.js";
 import {
   aiApplyExpenseSuggestionSchema,
   aiApplyRevisionSchema,
@@ -440,12 +441,19 @@ router.post("/halal/scan", aiLimit, async (req: AuthRequest, res) => {
     res.status(400).json({ error: "Attach a photo of the ingredient label." });
     return;
   }
-  const mediaType = String(req.headers["content-type"] ?? "")
+  const declaredType = String(req.headers["content-type"] ?? "")
     .split(";")[0]
     .trim()
     .toLowerCase();
-  if (!["image/jpeg", "image/png", "image/webp"].includes(mediaType)) {
+  if (!declaredType.startsWith("image/")) {
     res.status(415).json({ error: "Upload a JPEG, PNG or WebP image." });
+    return;
+  }
+  const mediaType = detectSupportedImageType(req.body);
+  if (!mediaType) {
+    res.status(415).json({
+      error: "Upload a valid JPEG, PNG or WebP image.",
+    });
     return;
   }
 
