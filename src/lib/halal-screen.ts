@@ -125,7 +125,7 @@ const RULES: ScreenRule[] = [
     safe: PLANT_CONTEXT,
     pattern: new RegExp(
       W(
-        "mono[- ]?(?:and|&)?[- ]?di[- ]?glycerides?|monoglycerides?|diglycerides?|acetylated\\s+monoglycerides?|sucrose\\s+esters?\\s+of\\s+fatty\\s+acids?|polyglycerol\\s+esters?|propylene\\s+glycol\\s+esters?|sodium\\s+stearoyl\\s+lactylate|calcium\\s+stearoyl\\s+lactylate|stearyl\\s+tartrate",
+        "mono[\\s-]*(?:and|&)?[\\s-]*di[\\s-]?glycerides?|mono[\\s-]*glycerides?|di[\\s-]*glycerides?|acetylated\\s+mono[\\s-]*glycerides?|sucrose\\s+esters?\\s+of\\s+fatty\\s+acids?|polyglycerol\\s+esters?|propylene\\s+glycol\\s+esters?|sodium\\s+stearoyl\\s+lactylate|calcium\\s+stearoyl\\s+lactylate|stearyl\\s+tartrate",
       ),
       "gu",
     ),

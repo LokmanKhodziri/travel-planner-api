@@ -116,6 +116,11 @@ test("screens emulsifiers, INS numbers and other source-dependent additives", ()
   const emulsifier = result.flags.find((flag) => flag.id === "emulsifier");
   assert.equal(emulsifier?.term, "E471");
 
+  const monoAndDi = screenHalalIngredients(
+    "Ingredients: mono- and diglycerides.",
+  );
+  assert.equal(monoAndDi.flags[0]?.term, "mono- and diglycerides");
+
   const plant = screenHalalIngredients(
     "Ingredients: mono- and diglycerides of vegetable fatty acids.",
   );
