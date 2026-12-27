@@ -233,3 +233,53 @@ test("recognises additive numbers written after the additive class", () => {
   assert.ok(ids(result).includes("doubtful:emulsifier"));
   assert.ok(ids(result).includes("doubtful:flavour-enhancer"));
 });
+
+test("recognises French, Spanish, Italian and Portuguese ingredient names", () => {
+  const french = screenHalalIngredients(
+    "Ingrédients : sucre, gélatine, émulsifiant (471), arôme.",
+  );
+  assert.equal(french.verdict, "doubtful");
+  assert.ok(ids(french).includes("doubtful:gelatin"));
+  assert.ok(ids(french).includes("doubtful:emulsifier"));
+
+  const frenchPork = screenHalalIngredients(
+    "Ingrédients : sucre, saindoux, sel.",
+  );
+  assert.equal(frenchPork.verdict, "contains_haram");
+  assert.ok(ids(frenchPork).includes("haram:pork"));
+
+  const frenchAlcohol = screenHalalIngredients(
+    "Ingrédients : eau, alcool, arôme.",
+  );
+  assert.equal(frenchAlcohol.verdict, "contains_haram");
+  assert.ok(ids(frenchAlcohol).includes("haram:alcohol"));
+
+  const spanish = screenHalalIngredients(
+    "Ingredientes: azúcar, cerdo, vino, cuajo.",
+  );
+  assert.equal(spanish.verdict, "contains_haram");
+  assert.ok(ids(spanish).includes("haram:pork"));
+  assert.ok(ids(spanish).includes("haram:alcohol"));
+
+  const italian = screenHalalIngredients(
+    "Ingredienti: zucchero, maiale, birra.",
+  );
+  assert.equal(italian.verdict, "contains_haram");
+  assert.ok(ids(italian).includes("haram:pork"));
+  assert.ok(ids(italian).includes("haram:alcohol"));
+
+  const microbialRennet = screenHalalIngredients(
+    "Ingrédients : lait, présure microbienne, sel.",
+  );
+  assert.equal(microbialRennet.verdict, "no_haram_found");
+
+  const rennet = screenHalalIngredients("Ingrédients : lait, présure, sel.");
+  assert.equal(rennet.verdict, "doubtful");
+  assert.ok(ids(rennet).includes("doubtful:rennet"));
+
+  const frenchVinegar = screenHalalIngredients(
+    "Ingrédients : vinaigre de vin, sel.",
+  );
+  assert.equal(frenchVinegar.verdict, "doubtful");
+  assert.ok(ids(frenchVinegar).includes("doubtful:wine-vinegar"));
+});

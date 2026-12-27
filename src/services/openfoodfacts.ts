@@ -1,5 +1,6 @@
 import { CACHE_TTL_MS, cached, fetchWithTimeout } from "../lib/ttl-cache.js";
 import {
+  HALAL_SCREEN_VERSION,
   screenHalalIngredients,
   type HalalFlag,
   type HalalVerdict,
@@ -197,7 +198,7 @@ async function lookupHalalProductBarcode(
   code: string,
 ): Promise<HalalProductSearchResponse> {
   return cached(
-    `off:halal:product:${code}`,
+    `off:halal:product:v${HALAL_SCREEN_VERSION}:${code}`,
     CACHE_TTL_MS.halalProduct,
     async () => {
       const params = new URLSearchParams({ fields: PRODUCT_FIELDS });
@@ -227,7 +228,7 @@ export async function searchHalalProducts(
   if (/^\d{8,14}$/.test(query)) return lookupHalalProductBarcode(query);
 
   return cached(
-    `off:halal:search:${query.toLowerCase()}`,
+    `off:halal:search:v${HALAL_SCREEN_VERSION}:${query.toLowerCase()}`,
     CACHE_TTL_MS.halalSearch,
     async () => {
       const params = new URLSearchParams({

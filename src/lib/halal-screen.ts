@@ -7,7 +7,7 @@
  * text so the traveller can check the product themselves.
  */
 
-export const HALAL_SCREEN_VERSION = 2;
+export const HALAL_SCREEN_VERSION = 3;
 
 export type HalalVerdict = "contains_haram" | "doubtful" | "no_haram_found";
 export type HalalFlagCategory = "haram" | "doubtful";
@@ -41,7 +41,7 @@ const PLANT_CONTEXT =
   /(?:palm|vegetable|plant|soya?|rapeseed|canola|sunflower|coconut|maize|corn|olive|synthetic|microbial|fermentation)/u;
 
 const ALCOHOL_SAFE_CONTEXT =
-  /(?:sugar\s+alcohols?|polyols?|cetyl|stearyl|behenyl|cetearyl|fatty\s+alcohols?|alcohol[- ]free|non[- ]alcoholic|0(?:[.,]0+)?\s*%\s*(?:abv|alcohol)|wine\s+vinegar|كحول\s+(?:السكر|السكريات))/u;
+  /(?:sugar\s+alcohols?|polyols?|cetyl|stearyl|behenyl|cetearyl|fatty\s+alcohols?|alcohol[- ]free|non[- ]alcoholic|polyvinyl|0(?:[.,]0+)?\s*%\s*(?:abv|alcohol)|wine\s+vinegar|vinaigre\s+de\s+vin|كحول\s+(?:السكر|السكريات))/u;
 
 const GELATIN_SAFE_CONTEXT =
   /(?:pork|pig|pigs|swine|lard|bacon|ham|babi|khinzir|خنزير|domuz|猪肉|豬肉|豚|돼지|fish|marine|agar|seaweed|carrageenan|plant|vegetable|vegan)/u;
@@ -60,7 +60,7 @@ const RULES: ScreenRule[] = [
     pattern: new RegExp(
       [
         W(
-          "pork|pigs?|swine|boar|hog|lard(?:ons?)?|bacon|ham|gammon|prosciutto|jambon|jamon|porc|schwein(?:e|efleisch)?|domuz|babi|khinzir",
+          "pork|pigs?|swine|boar|hog|lard(?:ons?)?|bacon|ham|gammon|prosciutto|jambon|jamon|porc|saindoux|cerdo|tocino|maiale|strutto|porco|banha|schwein(?:e|efleisch)?|domuz|babi|khinzir",
         ),
         "(?:猪肉|豬肉|猪油|豬油|豚肉|豚|ポーク|ラード|돼지고기|돼지)",
         "(?:خنازير|خنزير|لحم\\s+خنزير|شحم\\s+خنزير)",
@@ -76,7 +76,7 @@ const RULES: ScreenRule[] = [
     pattern: new RegExp(
       [
         W(
-          "alcohols?|ethanol|ethyl\\s+alcohol|etanol|alkohol|alkol|arak|arrack|khamr|wine|beer|rum|whisk(?:e)?y|brandy|vodka|gin|liqueur|liquor|sake|soju|bourbon|tequila|champagne|mead",
+          "alcohols?|alcool|alcol|ethanol|ethyl\\s+alcohol|etanol|alkohol|alkol|arak|arrack|khamr|wine|vin|vino|vinho|wein|beer|biere|bier|birra|cerveza|cerveja|rum|whisk(?:e)?y|brandy|vodka|gin|liqueur|liquor|sake|soju|bourbon|tequila|champagne|mead",
         ),
         "(?:酒精|乙醇|葡萄酒|啤酒|白酒|黄酒|料酒|米酒|日本酒|焼酎|泡盛|酒類|清酒|梅酒|ワイン|ビール|アルコール|エタノール|맥주|소주|와인|알코올|에탄올|청주)",
         "(?:كحول|كحولي|خمر|خمور|نبيذ|بيرة|بيره)",
@@ -90,7 +90,7 @@ const RULES: ScreenRule[] = [
     reason:
       "Wine vinegar: its status differs by school; verify with a recognised authority.",
     pattern: new RegExp(
-      W("(?:(?:red|white|rose)\\s+)?wine\\s+vinegar"),
+      W("(?:(?:red|white|rose)\\s+)?wine\\s+vinegar|vinaigre\\s+de\\s+vin"),
       "gu",
     ),
   },
@@ -99,7 +99,7 @@ const RULES: ScreenRule[] = [
     category: "haram",
     reason: "Blood or blood-derived ingredients are not halal.",
     pattern: new RegExp(
-      W("animal\\s+blood|blood\\s+(?:sausage|pudding)|darah"),
+      W("animal\\s+blood|blood\\s+(?:sausage|pudding)|darah|sang|sangre|sangue"),
       "gu",
     ),
   },
@@ -125,7 +125,7 @@ const RULES: ScreenRule[] = [
     safe: PLANT_CONTEXT,
     pattern: new RegExp(
       W(
-        "mono[\\s-]*(?:and|&)?[\\s-]*di[\\s-]?glycerides?|mono[\\s-]*glycerides?|di[\\s-]*glycerides?|acetylated\\s+mono[\\s-]*glycerides?|sucrose\\s+esters?\\s+of\\s+fatty\\s+acids?|polyglycerol\\s+esters?|propylene\\s+glycol\\s+esters?|sodium\\s+stearoyl\\s+lactylate|calcium\\s+stearoyl\\s+lactylate|stearyl\\s+tartrate",
+        "mono[\\s-]*(?:and|&|et|y|e|und|dan)?[\\s-]*di[\\s-]?glycerides?|mono[\\s-]*glycerides?|di[\\s-]*glycerides?|acetylated\\s+mono[\\s-]*glycerides?|sucrose\\s+esters?\\s+of\\s+fatty\\s+acids?|polyglycerol\\s+esters?|propylene\\s+glycol\\s+esters?|sodium\\s+stearoyl\\s+lactylate|calcium\\s+stearoyl\\s+lactylate|stearyl\\s+tartrate",
       ),
       "gu",
     ),
@@ -143,8 +143,8 @@ const RULES: ScreenRule[] = [
     category: "doubtful",
     reason:
       "Rennet may be animal-derived unless labelled microbial or vegetable.",
-    safe: /(?:microbial|vegetable|plant|fungal|non[- ]animal|fermentation)/u,
-    pattern: new RegExp(W("rennet|rennin"), "gu"),
+    safe: /(?:microbial|microbien|microbiana|microbiano|microbico|vegetable|vegetal|plant|fungal|non[- ]animal|fermentation)/u,
+    pattern: new RegExp(W("rennet|rennin|presure|cuajo|caglio"), "gu"),
   },
   {
     id: "shortening",
@@ -514,7 +514,7 @@ function scanENumbers(text: string, flags: Map<string, HalalFlag>) {
   // Labels in Malaysia/EU often print the number only after the additive class:
   // "Emulsifier (471)", "Flavour enhancer (635)".
   const additiveClass =
-    /(?<![\p{L}\p{N}])(?:emulsifiers?|stabilizers?|stabilisers?|thickeners?|gelling agents?|humectants?|flavour enhancers?|flavor enhancers?|anti-caking agents?|glazing agents?|firming agents?)\s*[:(]?\s*(?:e|ins)?\s*(\d{3}[a-f]?)(?![\p{N}])/gu;
+    /(?<![\p{L}\p{N}])(?:emulsifiers?|emulsifiants?|emulsionantes?|emulgatoren?|stabilizers?|stabilisers?|stabilisants?|estabilizantes?|stabilisatoren?|thickeners?|epaississants?|espesantes?|gelling agents?|gelifiants?|humectants?|flavour enhancers?|flavor enhancers?|exhausteurs?\s+de\s+gout|potenciadores?\s+del\s+sabor|geschmacksverstarker|anti-caking agents?|antiagglomerants?|glazing agents?|agents?\s+de\s+glacage|firming agents?|affermissants?)\s*[:(]?\s*(?:e|ins)?\s*(\d{3}[a-f]?)(?![\p{N}])/gu;
   for (const match of text.matchAll(additiveClass)) {
     applyECodeMatch(text, match, flags);
   }
