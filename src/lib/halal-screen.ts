@@ -7,7 +7,7 @@
  * text so the traveller can check the product themselves.
  */
 
-export const HALAL_SCREEN_VERSION = 1;
+export const HALAL_SCREEN_VERSION = 2;
 
 export type HalalVerdict = "contains_haram" | "doubtful" | "no_haram_found";
 export type HalalFlagCategory = "haram" | "doubtful";
@@ -474,32 +474,49 @@ function scanRule(
   }
 }
 
+function applyECodeMatch(
+  text: string,
+  match: RegExpMatchArray,
+  flags: Map<string, HalalFlag>,
+) {
+  const start = match.index ?? 0;
+  const end = start + match[0].length;
+  const before = text.slice(Math.max(0, start - 120), start);
+  const after = text.slice(end, Math.min(text.length, end + 28));
+  const context = tightContext(text, start, end);
+  if (/vitamin\s+$/.test(before)) return;
+
+  const code = match[1].toLowerCase();
+  const rule = E_RULES[code];
+  if (!rule) return;
+  if (isNegated(before, after)) return;
+  if (rule.safe?.test(context)) return;
+
+  const mayContain = MAY_CONTAIN_BEFORE.test(before);
+  mergeFlag(flags, {
+    id: rule.id,
+    category:
+      mayContain && rule.category === "haram" ? "doubtful" : rule.category,
+    term: `E${code.toUpperCase()}`,
+    reason: mayContain
+      ? `May contain traces — ${rule.reason}`
+      : rule.reason,
+  });
+}
+
 function scanENumbers(text: string, flags: Map<string, HalalFlag>) {
-  const regex = /(?<![\p{L}\p{N}])(?:e|ins)[\s-]?(\d{3}[a-f]?)(?![\p{N}])/gu;
-  for (const match of text.matchAll(regex)) {
-    const start = match.index ?? 0;
-    const end = start + match[0].length;
-    const before = text.slice(Math.max(0, start - 120), start);
-    const after = text.slice(end, Math.min(text.length, end + 28));
-    const context = tightContext(text, start, end);
-    if (/vitamin\s+$/.test(before)) continue;
+  const prefixed =
+    /(?<![\p{L}\p{N}])(?:e|ins)[\s-]?(\d{3}[a-f]?)(?![\p{N}])/gu;
+  for (const match of text.matchAll(prefixed)) {
+    applyECodeMatch(text, match, flags);
+  }
 
-    const code = match[1].toLowerCase();
-    const rule = E_RULES[code];
-    if (!rule) continue;
-    if (isNegated(before, after)) continue;
-    if (rule.safe?.test(context)) continue;
-
-    const mayContain = MAY_CONTAIN_BEFORE.test(before);
-    mergeFlag(flags, {
-      id: rule.id,
-      category:
-        mayContain && rule.category === "haram" ? "doubtful" : rule.category,
-      term: `E${code.toUpperCase()}`,
-      reason: mayContain
-        ? `May contain traces — ${rule.reason}`
-        : rule.reason,
-    });
+  // Labels in Malaysia/EU often print the number only after the additive class:
+  // "Emulsifier (471)", "Flavour enhancer (635)".
+  const additiveClass =
+    /(?<![\p{L}\p{N}])(?:emulsifiers?|stabilizers?|stabilisers?|thickeners?|gelling agents?|humectants?|flavour enhancers?|flavor enhancers?|anti-caking agents?|glazing agents?|firming agents?)\s*[:(]?\s*(?:e|ins)?\s*(\d{3}[a-f]?)(?![\p{N}])/gu;
+  for (const match of text.matchAll(additiveClass)) {
+    applyECodeMatch(text, match, flags);
   }
 }
 

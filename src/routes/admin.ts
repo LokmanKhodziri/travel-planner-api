@@ -6,7 +6,7 @@ import {
   SESSION_TIMEOUT_MINUTES,
   type AuthRequest,
 } from "../middleware/auth.js";
-import { placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
+import { HALAL_SEARCH_MAX_PER_MINUTE, placesLookupLimit, PLACES_LOOKUP_MAX_PER_MINUTE, PLACES_SEARCH_MAX_PER_MINUTE } from "../middleware/rate-limit.js";
 import { getCacheEntryCount, getExternalCallCounts } from "../lib/ttl-cache.js";
 import { googleFallbackAllowed } from "../lib/provider-guard.js";
 import { prisma } from "../lib/prisma.js";
@@ -385,6 +385,7 @@ router.get("/settings", async (_req, res) => {
     rateLimits: {
       placesLookupPerMinute: PLACES_LOOKUP_MAX_PER_MINUTE,
       placesSearchPerMinute: PLACES_SEARCH_MAX_PER_MINUTE,
+      halalSearchPerMinute: HALAL_SEARCH_MAX_PER_MINUTE,
     },
     adminEmails: (process.env.ADMIN_EMAILS ?? "")
       .split(",")

@@ -224,3 +224,12 @@ test("does not borrow a source qualifier from a neighbouring ingredient", () => 
   assert.equal(eNumber.verdict, "doubtful");
   assert.ok(ids(eNumber).includes("doubtful:emulsifier"));
 });
+
+test("recognises additive numbers written after the additive class", () => {
+  const result = screenHalalIngredients(
+    "Ingredients: sugar, emulsifier (471), flavour enhancer (635), salt.",
+  );
+  assert.equal(result.verdict, "doubtful");
+  assert.ok(ids(result).includes("doubtful:emulsifier"));
+  assert.ok(ids(result).includes("doubtful:flavour-enhancer"));
+});

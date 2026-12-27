@@ -28,6 +28,7 @@ import placePhotoRoutes from "./routes/place-photo.js";
 import uploadRoutes from "./routes/uploads.js";
 import exchangeRoutes from "./routes/exchange.js";
 import tripCoverRoutes from "./routes/trip-cover.js";
+import halalProductRoutes from "./routes/halal-products.js";
 import sharedRoutes from "./routes/shared.js";
 import adminRoutes from "./routes/admin.js";
 import memberRoutes from "./routes/members.js";
@@ -125,6 +126,7 @@ app.use("/api/uploads", uploadRoutes);
 app.use("/api/exchange-rate", exchangeRoutes);
 app.use("/api/trip-cover", tripCoverRoutes);
 app.use("/api/shared", sharedRoutes);
+app.use("/api/halal/products", halalProductRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/feedback", feedbackRoutes);
 

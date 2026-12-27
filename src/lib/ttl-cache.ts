@@ -20,6 +20,8 @@ export const CACHE_TTL_MS = {
   aiClarify: 30 * 60 * 1000,
   aiBill: 10 * 60 * 1000,
   aiHalalScan: 24 * 60 * 60 * 1000,
+  halalSearch: 6 * 60 * 60 * 1000,
+  halalProduct: 12 * 60 * 60 * 1000,
 } as const;
 
 export function roundCoord(value: number, digits = 3): string {
