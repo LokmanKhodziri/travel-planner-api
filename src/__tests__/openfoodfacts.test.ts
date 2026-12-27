@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { halalProductSearchQuerySchema } from "../lib/validation.js";
-import { mapOpenFoodFactsProduct } from "../services/openfoodfacts.js";
+import {
+  escapeOpenFoodFactsQuery,
+  mapOpenFoodFactsProduct,
+} from "../services/openfoodfacts.js";
 
 test("maps a search hit and screens its ingredient text", () => {
   const item = mapOpenFoodFactsProduct({
@@ -83,4 +86,12 @@ test("falls back to the English product name and strips markup", () => {
 test("rejects search queries shorter than two characters", () => {
   assert.equal(halalProductSearchQuerySchema.safeParse({ q: "a" }).success, false);
   assert.equal(halalProductSearchQuerySchema.safeParse({ q: "milo" }).success, true);
+});
+
+test("escapes Lucene operators in search queries", () => {
+  assert.equal(escapeOpenFoodFactsQuery("Coffee: 3in1"), "Coffee\\: 3in1");
+  assert.equal(escapeOpenFoodFactsQuery('milo"'), 'milo\\"');
+  assert.equal(escapeOpenFoodFactsQuery("Ben & Jerry's"), "Ben \\& Jerry's");
+  assert.equal(escapeOpenFoodFactsQuery("7-Eleven"), "7\\-Eleven");
+  assert.equal(escapeOpenFoodFactsQuery("a/b"), "a\\/b");
 });

@@ -42,6 +42,11 @@ const PRODUCT_FIELDS = [
 
 export type HalalProductVerdict = HalalVerdict | "unknown";
 
+/** Escape Lucene operators so a brand or product name is searched literally. */
+export function escapeOpenFoodFactsQuery(query: string) {
+  return query.replace(/[\+\-&|!\(\)\{\}\[\]\^~"\*\?:\/\\]/g, "\\$&");
+}
+
 export interface HalalProductSearchItem {
   code: string;
   name: string;
@@ -226,7 +231,7 @@ export async function searchHalalProducts(
     CACHE_TTL_MS.halalSearch,
     async () => {
       const params = new URLSearchParams({
-        q: query,
+        q: escapeOpenFoodFactsQuery(query),
         page_size: String(PAGE_SIZE),
         page: "1",
         fields: SEARCH_FIELDS,
