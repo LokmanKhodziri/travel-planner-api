@@ -210,6 +210,14 @@ export const aiLimit = rateLimit({
   max: AI_MAX_PER_MINUTE,
 });
 
+/** Halal product search hits a public open database; keep lookups deliberate. */
+export const HALAL_SEARCH_MAX_PER_MINUTE = 20;
+export const halalSearchLimit = rateLimit({
+  name: "halal-search",
+  windowMs: 60_000,
+  max: HALAL_SEARCH_MAX_PER_MINUTE,
+});
+
 /** Comments are conversational but should still be bounded. */
 export const COMMENT_MAX_PER_MINUTE = 30;
 export const commentLimit = rateLimit({

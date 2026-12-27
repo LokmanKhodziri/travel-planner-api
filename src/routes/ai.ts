@@ -3,6 +3,7 @@ import { APICallError } from "ai";
 import { requireAuth, type AuthRequest } from "../middleware/auth.js";
 import { aiLimit } from "../middleware/rate-limit.js";
 import { getTripForRole, EDIT_ROLES } from "../lib/trip-access.js";
+import { detectSupportedImageType } from "../lib/image-signature.js";
 import {
   aiApplyExpenseSuggestionSchema,
   aiApplyRevisionSchema,
@@ -31,6 +32,7 @@ import {
   validateDraftForApply,
   BUDGET_TIERS,
   scanBillImage,
+  scanHalalLabel,
 } from "../services/ai-planner.js";
 
 const router = Router();
@@ -39,7 +41,11 @@ router.use(requireAuth);
 
 router.get("/status", (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
-  res.json({ configured: aiConfigured(), model: aiModelName() });
+  res.json({
+    configured: aiConfigured(),
+    model: aiModelName(),
+    visionConfigured: aiVisionConfigured(),
+  });
 });
 
 router.get("/budget-tiers", (_req, res) => {
@@ -421,6 +427,61 @@ router.post(
     }
   },
 );
+
+// POST /api/ai/halal/scan – read a food label for halal ingredient screening.
+router.post("/halal/scan", aiLimit, async (req: AuthRequest, res) => {
+  if (!aiVisionConfigured()) {
+    res.status(503).json({
+      error:
+        "Label scanning needs a vision-capable AI key (for example GOOGLE_GENERATIVE_AI_API_KEY).",
+    });
+    return;
+  }
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+    res.status(400).json({ error: "Attach a photo of the ingredient label." });
+    return;
+  }
+  const declaredType = String(req.headers["content-type"] ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (!declaredType.startsWith("image/")) {
+    res.status(415).json({ error: "Upload a JPEG, PNG or WebP image." });
+    return;
+  }
+  const mediaType = detectSupportedImageType(req.body);
+  if (!mediaType) {
+    res.status(415).json({
+      error: "Upload a valid JPEG, PNG or WebP image.",
+    });
+    return;
+  }
+
+  try {
+    const result = await scanHalalLabel({
+      buffer: req.body,
+      mediaType,
+    });
+    res.json({ result });
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "";
+    if (message === "AI_NOT_INGREDIENT_LABEL") {
+      res.status(422).json({
+        error:
+          "We couldn't find an ingredient list in that photo. Try a close, well-lit photo of the ingredients panel.",
+      });
+      return;
+    }
+    if (message === "AI_LABEL_UNREADABLE") {
+      res.status(422).json({
+        error:
+          "The ingredient text is too blurry to read. Try again with a sharper, closer photo.",
+      });
+      return;
+    }
+    handleAiError(res, e);
+  }
+});
 
 // POST /api/ai/trips/:tripId/revise/apply – apply approved operations.
 router.post(

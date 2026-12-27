@@ -477,6 +477,14 @@ export const tripCoverQuerySchema = z.object({
   longitude: z.coerce.number().min(-180).max(180),
 });
 
+export const halalProductSearchQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(2, "Enter at least 2 characters.")
+    .max(100, "Search is too long."),
+});
+
 export const placeVerificationSchema = z.object({
   placeKey: requiredText(200, "Place key"),
   placeName: requiredText(200, "Place name"),
